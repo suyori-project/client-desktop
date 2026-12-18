@@ -51,6 +51,7 @@ struct CombinedProbeOutput {
     libmpv: MpvProbeReport,
     seamless_scene_graph_verified: bool,
     child_window_embedding: bool,
+    verification_error: Option<String>,
     configured_mpv_options: Vec<(String, String)>,
 }
 
@@ -111,24 +112,24 @@ fn run_compositor_probe() -> Result<(), DesktopError> {
     let mpv_config = MpvRenderConfig::default();
     let configured_mpv_options = mpv_config.to_option_pairs()?;
 
-    let mut mpv = MpvRenderAdapter::try_load_or_fallback(mpv_config)?;
-    let mut compositor = SceneGraphCompositor::new(compositor_report.recommended_target.clone());
-    let (w, h) = compositor.target().dimensions();
-    let frame = mpv.render_next_frame(1, w, h, true)?;
-    compositor.upload_frame(frame)?;
-    let composited = compositor.composite_frame()?;
+    let reason = if !mpv_report.native_available {
+        "native libmpv shared library not found; refusing to report simulated fallback as verified"
+    } else {
+        "real Wayland/Windows GPU scene-graph compositor and attached libmpv render context are not yet implemented"
+    };
 
     let output = CombinedProbeOutput {
         compositor: compositor_report,
         libmpv: mpv_report,
-        seamless_scene_graph_verified: !composited.uses_child_window,
-        child_window_embedding: composited.uses_child_window,
+        seamless_scene_graph_verified: false,
+        child_window_embedding: false,
+        verification_error: Some(reason.to_owned()),
         configured_mpv_options,
     };
     let json = serde_json::to_string_pretty(&output)
         .map_err(|err| DesktopError::Compositor(err.to_string()))?;
     println!("{json}");
-    Ok(())
+    Err(DesktopError::Compositor(reason.to_owned()))
 }
 
 async fn run_interactive_loop(opts: CliOptions) -> Result<(), DesktopError> {
