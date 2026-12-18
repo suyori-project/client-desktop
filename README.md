@@ -1,26 +1,13 @@
 # Suyori Desktop Client
 
-Native pure-Rust desktop client for [Suyori](https://github.com/suyori-project) on Linux (Wayland) and Windows, licensed under `GPL-3.0-or-later`.
+> **Status: Pre-alpha terminal prototype — paused pending Milestone 1.** Follow project progress on the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1) and see open tracking issues for remaining work.
 
-`suyori-desktop` connects exclusively to the Suyori Public API (`suyori.api.v1.*`) via [`suyori-client-core`](https://github.com/suyori-project/client-core) and renders video directly inside the UI scene graph through the `libmpv` render API (`vo=libmpv`)—eliminating child-window HWND/XID airspace hacks while preserving native ASS/SSA subtitles, embedded fonts, chapters, and HDR colorspace hints.
+Planned native Rust desktop client for [Suyori](https://github.com/suyori-project) on Linux (Wayland) and Windows, licensed under `GPL-3.0-or-later`.
 
-## Features
+## Current Implementation Reality
 
-- **Seamless GPU-Composited Playback**: Loads `libmpv.so.2` (Linux) or `mpv-2.dll` (Windows) dynamically at runtime with `vo=libmpv`, `hwdec=auto-safe`, `sub-ass=yes`, `embeddedfonts=yes`, and `target-colorspace-hint=yes`, compositing video textures beneath floating OSD, subtitle, skip-segment, and Watch Together overlays.
-- **Sign-In**: OIDC Authorization Code with PKCE (S256) via a local loopback listener (`127.0.0.1:0`) and RFC 8628 Device Code sign-in.
-- **Profiles & Server-Evaluated Shelves**: Multi-profile selection and Home, Anime, Shows, and Movies layouts served by `ViewService`.
-- **Library & Offline Queue**: Six native watch statuses (`Watching`, `Rewatching`, `Paused`, `Completed`, `Plan to Watch`, `Dropped`) backed by a persistent coalescing `OfflineProgressQueue` with UUIDv7 idempotency keys.
-- **Watch Together & Skip Controls**: Authoritative clock drift correction (`InSync`, `RateNudge`, `HardSeek`, `Play`, `Pause`) and intro/outro skip triggers.
-
-## Usage
-
-```bash
-# Verify Wayland/Windows compositor target and libmpv runtime availability
-cargo run -- --probe-compositor
-
-# Launch interactive desktop runtime against a Suyori public server
-cargo run -- --server-url http://127.0.0.1:8080
-```
+- **Implemented (partial):** Interactive terminal REPL (`src/main.rs`), `suyori-client-core` RPC controller wiring (`src/app.rs`), OIDC PKCE loopback TCP listener (`127.0.0.1:0`), persistent JSON offline progress queue, and a dynamic `libloading` C ABI wrapper for `libmpv` symbols (`src/video/mpv_render.rs`).
+- **Not yet implemented:** Real native GUI windowing, Wayland/Windows GPU scene-graph compositing, attached OpenGL/Vulkan `libmpv` render context, TLS transport, and real media decoding/playback. `--probe-compositor` fails closed (`seamless_scene_graph_verified: false`) until a real GPU compositor and attached `libmpv` context exist.
 
 ## Validation
 
