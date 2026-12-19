@@ -31,7 +31,10 @@ jobs:
       - name: Check HEVC Main 10, styled subtitles, seek and teardown
         run: |
           bash tests/media/make.sh "$RUNNER_TEMP/probe.mkv"
-          bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/probe.mkv"
+          for attempt in 1 2 3; do
+            echo "Verifying compositor session $attempt"
+            bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/probe.mkv"
+          done
       - name: Reject missing subtitles
         run: |
           ffmpeg -loglevel error -i "$RUNNER_TEMP/probe.mkv" -t 2 -map 0:v -c copy "$RUNNER_TEMP/bare.mkv"

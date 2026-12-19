@@ -47,6 +47,8 @@ pub(super) struct Probe {
     phase: Phase,
     previous: Option<std::sync::Arc<ColorImage>>,
     previous_time: f64,
+    screenshots: u64,
+    overlay_frames: u64,
     moving: usize,
     styled: usize,
     seek_count: u64,
@@ -61,6 +63,8 @@ impl Probe {
             phase: Phase::Playing,
             previous: None,
             previous_time: 0.,
+            screenshots: 0,
+            overlay_frames: 0,
             moving: 0,
             styled: 0,
             seek_count: 0,
@@ -79,7 +83,7 @@ impl Probe {
         let state = &player.state;
         if state.ended || self.start.elapsed() > DEADLINE {
             return Err(DesktopError::Compositor(format!(
-                "verification failed during {:?} ({} frames, {:.2}s, {} seeks, paused={}, subtitles={}, ASS={})",
+                "verification failed during {:?} ({} frames, {:.2}s, {} seeks, paused={}, subtitles={}, ASS={}, {} screenshots, {} overlays, {} moving pixels, {} cue pixels)",
                 self.phase,
                 state.frames,
                 state.position.unwrap_or_default(),
@@ -87,6 +91,10 @@ impl Probe {
                 state.paused,
                 state.subtitles,
                 state.sub_codec == "ass",
+                self.screenshots,
+                self.overlay_frames,
+                self.moving,
+                self.styled,
             )));
         }
         if matches!(self.phase, Phase::Stopping) && state.stopped {
@@ -107,13 +115,18 @@ impl Probe {
                 _ => None,
             })
         });
-        let Some(image) = image.filter(|im| has_overlay(im)) else {
+        let Some(image) = image else { return Ok(None) };
+        self.screenshots += 1;
+        if !has_overlay(&image) {
             return Ok(None);
-        };
+        }
+        self.overlay_frames += 1;
         let t = progress.position_seconds;
         match self.phase {
             Phase::Playing if !progress.paused && (0.3..5.).contains(&t) => {
-                if let Some(before) = &self.previous {
+                if let Some(before) = &self.previous
+                    && before.size == image.size
+                {
                     if t - self.previous_time > 0.25 && state.frames >= 4 {
                         self.moving = moving_pixels(before, &image);
                         if self.moving > 120 {
@@ -209,7 +222,18 @@ impl Probe {
 }
 
 fn has_overlay(image: &ColorImage) -> bool {
-    image.width() > 240 && image.height() > 160 && image[(3, 3)] == ACCENT
+    if image.width() < 240 || image.height() < 160 {
+        return false;
+    }
+    // The output surface may quantize or dither UI colors. Require the
+    // interior of the marker across several rows, never one exact pixel.
+    let near_accent = |color: Color32| {
+        color.r().abs_diff(ACCENT.r()) <= 5
+            && color.g().abs_diff(ACCENT.g()) <= 5
+            && color.b().abs_diff(ACCENT.b()) <= 5
+            && color.a() >= 250
+    };
+    (1..=5).all(|y| (1..=14).filter(|&x| near_accent(image[(x, y)])).count() >= 12)
 }
 
 // Ignore controls and both subtitle regions. Compare luminance changes in
@@ -239,4 +263,24 @@ fn removed_cue_pixels(a: &ColorImage, b: &ColorImage) -> usize {
         .take(a.pixels.len() / 3)
         .filter(|(a, b)| magenta(**a) && !magenta(**b))
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_requires_an_area_but_tolerates_output_quantization() {
+        let mut image = ColorImage::filled([320, 180], Color32::BLACK);
+        image[(3, 3)] = ACCENT;
+        assert!(!has_overlay(&image));
+        for y in 0..12 {
+            for x in 0..32 {
+                image[(x, y)] = Color32::from_rgb(32, 201, 187);
+            }
+        }
+        assert!(has_overlay(&image));
+        assert_eq!(moving_pixels(&image, &image), 0);
+        assert_eq!(removed_cue_pixels(&image, &image), 0);
+    }
 }
