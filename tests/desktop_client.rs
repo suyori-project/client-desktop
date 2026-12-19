@@ -250,6 +250,9 @@ async fn controller_preserves_profiles_queue_playback_and_room_state() {
     assert_eq!(outro.label, "Skip Outro");
     assert_eq!(outro.end_seconds, 1410.);
 
+    assert!(controller.select_profile("prof-alt").is_err());
+    assert_eq!(controller.active_profile_id(), Some("prof-main"));
+
     let sample = |position_seconds, paused| PlaybackProgress {
         position_seconds,
         duration_seconds: 1440.,

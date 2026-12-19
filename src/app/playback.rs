@@ -109,6 +109,15 @@ where
         &self,
         progress: PlaybackProgress,
     ) -> Result<bool, DesktopError> {
+        self.report_with_key(progress, Uuid::now_v7().to_string())
+            .await
+    }
+
+    pub(crate) async fn report_with_key(
+        &self,
+        progress: PlaybackProgress,
+        idempotency_key: String,
+    ) -> Result<bool, DesktopError> {
         let session = self.active_playback.as_ref().ok_or_else(|| {
             DesktopError::InvalidState("no active playback session to report".to_owned())
         })?;
@@ -122,7 +131,7 @@ where
                 position_seconds: progress.position_seconds,
                 duration_seconds: progress.duration_seconds,
                 paused: progress.paused,
-                idempotency_key: Uuid::now_v7().to_string(),
+                idempotency_key,
                 playback_session_id: session.playback_session_id.clone(),
                 ..Default::default()
             })

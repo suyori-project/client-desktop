@@ -164,6 +164,15 @@ where
         profile_id: impl Into<String>,
     ) -> Result<&Profile, DesktopError> {
         let profile_id = profile_id.into();
+        if self
+            .active_playback
+            .as_ref()
+            .is_some_and(|play| play.profile_id != profile_id)
+        {
+            return Err(DesktopError::InvalidState(
+                "stop playback before changing profile".into(),
+            ));
+        }
         if !self.profiles.iter().any(|p| p.profile_id == profile_id) {
             return Err(DesktopError::InvalidState(format!(
                 "profile `{profile_id}` not found in loaded profile list"

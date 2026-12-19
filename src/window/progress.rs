@@ -49,7 +49,7 @@ impl Progress {
         Ok(())
     }
 
-    fn persist(&self, controller: &Controller) -> Result<(), DesktopError> {
+    pub fn persist(&self, controller: &Controller) -> Result<(), DesktopError> {
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -64,17 +64,7 @@ impl Progress {
             user,
             queue: controller.offline_queue().clone(),
         };
-        let directory = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(directory)?;
-        let mut temp = NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(temp.as_file_mut(), &record)
-            .map_err(|_| DesktopError::InvalidState("cannot store offline queue".into()))?;
-        temp.as_file().sync_all()?;
-        temp.persist(path).map_err(|e| e.error)?;
-        Ok(())
+        record.save(path)
     }
 
     pub async fn flush(&self, controller: &mut Controller) -> Result<(), DesktopError> {
@@ -90,21 +80,16 @@ impl Progress {
         Ok(())
     }
 
-    pub async fn submit(
+    // Persist before attempting token rotation or network I/O. A disconnect
+    // during shutdown must leave the last observed position available to replay.
+    pub fn stage(
         &self,
         controller: &mut Controller,
         sample: PlaybackProgress,
-        online: bool,
-    ) -> Result<(), DesktopError> {
-        if online
-            && controller.offline_queue().is_empty()
-            && controller.report_current_progress(sample).await.is_ok()
-        {
-            return Ok(());
-        }
-        let Some(session) = controller.active_playback() else {
-            return Ok(());
-        };
+    ) -> Result<String, DesktopError> {
+        let session = controller.active_playback().ok_or_else(|| {
+            DesktopError::InvalidState("progress requires an active session".into())
+        })?;
         let input = EpisodeProgressInput {
             canonical_media_id: session.canonical_media_id.clone(),
             canonical_episode_id: session.canonical_episode_id.clone().unwrap_or_default(),
@@ -113,16 +98,27 @@ impl Progress {
             duration_seconds: Some(sample.duration_seconds),
             paused: sample.paused,
         };
-        controller.queue_episode_progress(input, OffsetDateTime::now_utc())?;
+        let key = controller.queue_episode_progress(input, OffsetDateTime::now_utc())?;
         self.persist(controller)?;
-        if online {
-            self.flush(controller).await?;
-        }
-        Ok(())
+        Ok(key)
     }
 }
 
 impl Record {
+    fn save(&self, path: &Path) -> Result<(), DesktopError> {
+        let directory = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(directory)?;
+        let mut temp = NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(temp.as_file_mut(), self)
+            .map_err(|_| DesktopError::InvalidState("cannot store offline queue".into()))?;
+        temp.as_file().sync_all()?;
+        temp.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+
     fn belongs_to(&self, server: &str, profiles: &[Profile]) -> bool {
         server == self.server
             && !self.user.is_empty()
@@ -163,5 +159,62 @@ mod tests {
                 ..Default::default()
             }]
         ));
+    }
+
+    #[test]
+    fn queued_progress_survives_interruption_with_the_original_request_key() {
+        use suyori_client_core::offline_queue::{EpisodeProgressMutation, Replay};
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("progress.json");
+        let mut record = Record {
+            server: "https://alpha.example".into(),
+            user: "alice".into(),
+            queue: OfflineProgressQueue::new(),
+        };
+        let key = record
+            .queue
+            .enqueue_episode_progress(
+                EpisodeProgressMutation {
+                    profile_id: "home".into(),
+                    canonical_media_id: "media".into(),
+                    canonical_episode_id: "four".into(),
+                    watched: false,
+                    position_seconds: Some(9.333),
+                    duration_seconds: Some(16.021),
+                    paused: true,
+                    playback_session_id: Some("session".into()),
+                },
+                OffsetDateTime::now_utc(),
+            )
+            .expect("queue sample");
+        record.save(&path).expect("stage before network");
+        let load = || -> Record {
+            serde_json::from_slice(&std::fs::read(&path).expect("read file")).expect("read queue")
+        };
+        let mut restored = load();
+        let profile = |id: &str| Profile {
+            user_id: "alice".into(),
+            profile_id: id.into(),
+            ..Default::default()
+        };
+        assert!(restored.belongs_to(&record.server, &[profile("home")]));
+        assert!(!restored.belongs_to(&record.server, &[profile("guest")]));
+        let request = restored
+            .queue
+            .iter()
+            .next()
+            .expect("entry")
+            .request()
+            .expect("replay");
+        assert!(
+            matches!(request, Replay::Progress(p) if p.idempotency_key == key && p.paused && p.position_seconds == 9.333)
+        );
+        restored.queue.ack(&key);
+        restored.save(&path).expect("persist acknowledgement");
+        assert!(load().queue.is_empty());
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("list").count(),
+            1
+        );
     }
 }

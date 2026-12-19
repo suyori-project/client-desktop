@@ -194,8 +194,7 @@ impl Account {
         match command {
             Request::Login(provider) => self.login(provider, send).await,
             Request::Report(sample) => {
-                let online = self.refresh().await.is_ok();
-                self.progress.submit(&mut self.api, sample, online).await?;
+                self.report(sample).await?;
                 Ok(Reply::Queue(self.api.offline_queue().len()))
             }
             Request::Stop(sample) => self.stop(sample).await,
@@ -267,13 +266,24 @@ impl Account {
         Ok(Reply::Shelves(self.api.load_shelves(placement, 24).await?))
     }
 
+    async fn report(&mut self, sample: PlaybackProgress) -> Result<(), DesktopError> {
+        let key = self.progress.stage(&mut self.api, sample)?;
+        if self.refresh().await.is_ok()
+            && self.api.report_with_key(sample, key.clone()).await.is_ok()
+        {
+            self.api.offline_queue_mut().ack(&key);
+            self.progress.persist(&self.api)?;
+            self.progress.flush(&mut self.api).await?;
+        }
+        Ok(())
+    }
+
     async fn stop(&mut self, sample: Option<PlaybackProgress>) -> Result<Reply, DesktopError> {
-        let online = self.refresh().await.is_ok();
         let report = if let Some(mut sample) = sample {
             sample.paused = true;
-            self.progress.submit(&mut self.api, sample, online).await
+            self.report(sample).await
         } else {
-            Ok(())
+            self.refresh().await
         };
         self.api.stop_playback().await?;
         report?;
