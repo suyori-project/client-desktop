@@ -12,3 +12,57 @@ jobs:
 
   hygiene:
     uses: suyori-project/.github/.github/workflows/reusable-public-hygiene.yml@main
+
+  wayland:
+    name: Wayland playback
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install isolated Wayland compositor and media runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends weston libmpv2 ffmpeg fonts-dejavu-core libgl1-mesa-dri libegl1
+      - run: cargo build --locked
+      - name: Check HEVC Main 10, styled subtitles, seek and teardown
+        run: |
+          bash tests/media/make.sh "$RUNNER_TEMP/probe.mkv"
+          for attempt in 1 2 3; do
+            echo "Verifying compositor session $attempt"
+            bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/probe.mkv"
+          done
+      - name: Reject missing subtitles
+        run: |
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/probe.mkv" -t 2 -map 0:v -c copy "$RUNNER_TEMP/bare.mkv"
+          if bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/bare.mkv" > "$RUNNER_TEMP/negative.json"; then
+            exit 1
+          fi
+          jq -e '.seamless_scene_graph_verified == false' "$RUNNER_TEMP/negative.json"
+
+  windows:
+    name: Windows playback
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: Install checksum-pinned test runtimes
+        shell: pwsh
+        run: ./tests/media/windows.ps1
+      - name: Check HEVC Main 10, styled subtitles, seek and teardown
+        shell: bash
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          export PATH="$PWD/target/debug:$PATH"
+          bash tests/media/make.sh target/probe.mkv "C:/Windows/Fonts/arial.ttf"
+          timeout 90 target/debug/suyori-desktop.exe --probe-compositor target/probe.mkv
