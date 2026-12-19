@@ -4,6 +4,7 @@
 use std::ffi::{c_char, c_int, c_void};
 
 pub(crate) type Handle = *mut c_void;
+pub(crate) const OPTION_NOT_FOUND: c_int = -5;
 
 #[repr(C)]
 pub(crate) struct Param {

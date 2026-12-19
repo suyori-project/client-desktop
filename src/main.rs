@@ -14,6 +14,7 @@ const HELP: &str = "Suyori Desktop
   suyori-desktop [--server-url HTTPS_URL] [--client-id ID] [--ca-file PEM] [--queue-file PATH]
   suyori-desktop --capabilities
   suyori-desktop --probe-compositor FIXTURE.mkv
+  suyori-desktop --version
 
 Use --ca-file to trust a PEM bundle for the server and playback.
 Use --queue-file to persist pending progress for one account.
@@ -23,6 +24,7 @@ enum Mode {
     Native(Settings),
     Capabilities(String),
     Verify(PathBuf),
+    Version,
     Help,
 }
 
@@ -33,6 +35,14 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, &'static str> {
         ca_file: None,
         queue_file: None,
     };
+    let args: Vec<_> = args.into_iter().collect();
+    if let [flag] = args.as_slice() {
+        match flag.as_str() {
+            "--version" | "-V" => return Ok(Mode::Version),
+            "--help" | "-h" => return Ok(Mode::Help),
+            _ => {}
+        }
+    }
     let mut iter = args.into_iter();
     let mut fixture = None;
     let mut export = false;
@@ -49,7 +59,6 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, &'static str> {
             "--ca-file" => settings.ca_file = Some(value()?.into()),
             "--capabilities" => export = true,
             "--probe-compositor" => fixture = Some(PathBuf::from(value()?)),
-            "--help" | "-h" => return Ok(Mode::Help),
             _ => return Err("Unknown option"),
         }
     }
@@ -73,6 +82,16 @@ fn main() -> ExitCode {
         Ok(Mode::Verify(path)) => suyori_desktop::verify_compositor(&path)
             .map(|output| println!("{output}"))
             .map_err(|err| err.to_string()),
+        Ok(Mode::Version) => {
+            println!(
+                "{} {} {}-{}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            );
+            Ok(())
+        }
         Ok(Mode::Help) => {
             println!("{HELP}");
             Ok(())
@@ -95,6 +114,15 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_is_an_exclusive_command() {
+        assert!(matches!(parse(["--version".into()]), Ok(Mode::Version)));
+        for flag in ["--version", "-V", "--help", "-h"] {
+            assert!(parse([flag.into(), "--probe-compositor".into(), "film.mkv".into()]).is_err());
+            assert!(parse(["--probe-compositor".into(), "film.mkv".into(), flag.into()]).is_err());
+        }
+    }
 
     #[test]
     fn verification_is_never_an_implicit_success() {

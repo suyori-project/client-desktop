@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+dir=$(dirname "$(readlink -f "$0")")
+export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$dir/suyori-desktop" "$@"
