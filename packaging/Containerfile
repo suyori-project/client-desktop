@@ -1,0 +1,6 @@
+# Build-only toolchain. Native sources are brought in separately by digest.
+FROM docker.io/library/ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential cmake g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
+    libasound2-dev libfontconfig1-dev libgnutls28-dev meson nasm ninja-build \
+    pkg-config python3 python3-jinja2 python3-setuptools xz-utils

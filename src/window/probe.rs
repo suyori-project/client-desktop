@@ -18,6 +18,8 @@ const DEADLINE: Duration = Duration::from_secs(25);
 #[derive(Debug, Serialize)]
 pub(crate) struct Evidence {
     pub backend: &'static str,
+    pub mpv_version: String,
+    pub ffmpeg_version: String,
     pub frames: u64,
     pub width: usize,
     pub height: usize,
@@ -205,6 +207,8 @@ impl Probe {
         }
         Ok(Evidence {
             backend,
+            mpv_version: state.mpv_version.clone(),
+            ffmpeg_version: state.ffmpeg_version.clone(),
             frames: state.frames,
             width: image.width(),
             height: image.height(),

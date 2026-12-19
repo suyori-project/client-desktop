@@ -2,6 +2,24 @@
 
 A native player for [Suyori](https://github.com/suyori-project) on Linux Wayland and Windows. Connect to your server, sign in through your browser, choose a profile, then browse shelves or search for a title.
 
+## Install
+
+For x86-64, look for the AppImage or portable ZIP in [Releases](https://github.com/suyori-project/client-desktop/releases). Signed builds of the default branch are also available as the `signed-release` artifact of successful [desktop package runs](https://github.com/suyori-project/client-desktop/actions/workflows/packages.yml). Both downloads use [FFmpeg](https://ffmpeg.org) under the [LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). The matching source download is `suyori-desktop-source.tar.gz` in the same release or artifact.
+
+Use the [GitHub CLI](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) to check the download's signed build provenance. Run these commands in the download directory, replacing the filename with `suyori-desktop-windows-x86_64.zip` for Windows.
+
+```sh
+gh attestation verify suyori-desktop-linux-x86_64.AppImage -R suyori-project/client-desktop
+```
+
+For a complete download, also check `sha256sum --check SHA256SUMS`. The build signature covers the package and checksum files. Windows may still display an unknown publisher prompt because the EXE does not carry an Authenticode certificate.
+
+- **Linux Wayland** requires a recent x86-64 Linux desktop, OpenGL, ALSA, Fontconfig, GnuTLS and the C++ runtime. Make the AppImage executable with `chmod +x suyori-desktop-linux-x86_64.AppImage` and run it. Add `--appimage-extract-and-run` if FUSE is unavailable.
+- **Windows** requires 64-bit Windows and a working OpenGL driver. Extract the ZIP and open `Suyori/suyori-desktop.exe`. Keep `libmpv-2.dll` beside the executable.
+- **Nix** users on x86-64 Linux can run `nix run github:suyori-project/client-desktop`. The flake resolves the media libraries from its locked Nixpkgs input.
+
+Use `--version` to check the application version and platform without opening a window. See [packaging](packaging/README.md) for build instructions, binary checks and the scope of the signature.
+
 ## Run from source
 
 Use a stable Rust toolchain and an OpenGL-capable desktop. On Linux, install the Wayland and EGL runtime libraries and libmpv 2 (mpv 0.37 or later). On Windows, place a trusted 64-bit `libmpv-2.dll` or `mpv-2.dll` beside the executable. The player requires a build with libass and OpenGL support.
@@ -11,9 +29,11 @@ cargo build --locked
 cargo run --locked -- --server-url https://suyori.example.org
 ```
 
+## Connect and play
+
 You can also enter the HTTPS address when the window opens. Check the identity provider shown before opening your browser. Sign-in uses a temporary loopback address, and credentials stay in memory for the session.
 
-- `--ca-file PATH` selects a PEM bundle for a server and media endpoints using a private certificate authority.
+- `--ca-file PATH` selects a PEM bundle for a server and media endpoints using a private certificate authority. The Windows package uses the Windows trust store for media, so the media certificate must also be trusted by Windows.
 - `--queue-file PATH` keeps pending playback progress across restarts. Use a separate file for each account and server. The file contains viewing history, so keep it in a private directory.
 - `--capabilities` prints the client profile used to request playback. It does not open a window or test the runtime.
 

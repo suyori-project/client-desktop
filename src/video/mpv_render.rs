@@ -156,12 +156,19 @@ impl Renderer {
             target: None,
         };
         for &(key, value) in OPTIONS {
-            let (key, value) = (string(key)?, string(value)?);
+            let (name, option) = (string(key)?, string(value)?);
             // SAFETY: the handle is live and both input strings outlive the call.
-            checked(
-                unsafe { (engine.api.set_option_string)(client, key.as_ptr(), value.as_ptr()) },
-                "set option",
-            )?;
+            let code =
+                unsafe { (engine.api.set_option_string)(client, name.as_ptr(), option.as_ptr()) };
+            // Script-free builds have no scripting switches. Only accept an
+            // absent option when we explicitly requested disabling that feature.
+            if code == OPTION_NOT_FOUND
+                && value == "no"
+                && matches!(key, "load-scripts" | "ytdl" | "osc")
+            {
+                continue;
+            }
+            checked(code, key)?;
         }
         // SAFETY: this is the sole initialization of the newly created handle.
         checked(unsafe { (engine.api.initialize)(client) }, "initialize")?;

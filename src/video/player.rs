@@ -37,6 +37,8 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
 ];
 
 pub(crate) const PROPERTIES: &[(&str, i32)] = &[
+    ("mpv-version", STRING),
+    ("ffmpeg-version", STRING),
     ("time-pos", DOUBLE),
     ("duration", DOUBLE),
     ("pause", FLAG),
@@ -50,6 +52,8 @@ pub(crate) const PROPERTIES: &[(&str, i32)] = &[
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub mpv_version: String,
+    pub ffmpeg_version: String,
     pub position: Option<f64>,
     pub duration: Option<f64>,
     pub paused: bool,
@@ -70,6 +74,8 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn text(&mut self, property: &[u8], value: &str) {
         match property {
+            b"mpv-version" => self.mpv_version = value.to_owned(),
+            b"ffmpeg-version" => self.ffmpeg_version = value.to_owned(),
             b"current-tracks/sub/codec" => self.sub_codec = value.to_owned(),
             b"video-format" => self.video_codec = value.to_owned(),
             b"video-params/pixelformat" => self.pixel_format = value.to_owned(),
@@ -149,6 +155,9 @@ impl Player {
     fn load(&mut self, source: &str, headers: &str) -> Result<(), DesktopError> {
         self.engine.poll(&mut self.state)?;
         self.state = State {
+            // Process-wide version properties are only sent once.
+            mpv_version: std::mem::take(&mut self.state.mpv_version),
+            ffmpeg_version: std::mem::take(&mut self.state.ffmpeg_version),
             volume: self.state.volume,
             subtitles: self.state.subtitles,
             ..State::default()

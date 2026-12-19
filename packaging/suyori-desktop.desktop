@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Suyori
+Comment=Watch your Suyori library
+Exec=suyori-desktop
+Icon=suyori-desktop
+Categories=AudioVideo;Video;Player;
+Terminal=false
