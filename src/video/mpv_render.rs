@@ -114,6 +114,24 @@ struct Target {
     id: eframe::egui::TextureId,
 }
 
+// render_gl.h requires default GL state at entry. egui_glow leaves its
+// premultiplied-alpha blend enabled, along with the UI shader, buffers and
+// texture. A video conversion pass can otherwise blend into stale contents.
+fn prepare_video(gl: &glow::Context) {
+    // SAFETY: called only while eframe's GL context is current on the
+    // window thread. The UI painter rebinds its own state for each frame.
+    unsafe {
+        gl.disable(glow::BLEND);
+        gl.disable(glow::SCISSOR_TEST);
+        gl.use_program(None);
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+    }
+}
+
 impl Renderer {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self> {
         let gl = cc
@@ -167,10 +185,10 @@ impl Renderer {
             Param::new(GL_INIT, &mut init),
             Param::END,
         ];
+        prepare_video(&engine.gl);
+        let mut render = ptr::null_mut();
         // SAFETY: eframe has the GL context current here. render.h specifies
         // a terminated parameter array and borrows init and lookup until return.
-        let mut render = ptr::null_mut();
-        // SAFETY: the pointers are valid for the call as described above.
         checked(
             unsafe { (engine.api.render_context_create)(&mut render, client, params.as_mut_ptr()) },
             "create OpenGL context",
@@ -252,6 +270,7 @@ impl Renderer {
         size: [i32; 2],
     ) -> Result<(eframe::egui::TextureId, bool)> {
         let gl = &self.gl;
+        prepare_video(gl);
         if self.target.is_none() {
             // SAFETY: called only during eframe update on the current GL
             // context. eframe takes texture ownership, we retain the FBO.
@@ -342,6 +361,7 @@ impl Drop for Renderer {
         // context still current. Drop partial creations in the same order.
         unsafe {
             if !self.render.is_null() {
+                prepare_video(&self.gl);
                 (self.api.render_context_free)(self.render);
             }
             if let Some(target) = &self.target {

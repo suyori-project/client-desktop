@@ -19,6 +19,12 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
     ("ytdl", "no"),
     ("terminal", "no"),
     ("vo", "libmpv"),
+    // Use eight-tap kernels. Older libmpv releases can leave padding in
+    // the six-tap scaler table uninitialized and produce all-black frames
+    // (mpv-player/mpv#18540). Keep high-precision conversion enabled.
+    ("scale", "spline64"),
+    ("cscale", "spline64"),
+    ("dscale", "spline64"),
     ("hwdec", "auto-safe"),
     ("sub-ass", "yes"),
     ("subs-fallback", "yes"),
