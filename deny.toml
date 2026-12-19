@@ -15,6 +15,13 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.8
+exceptions = [
+    { crate = "aws-lc-sys", allow = ["BSD-3-Clause"] },
+    { crate = "subtle", allow = ["BSD-3-Clause"] },
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
 
 [bans]
 multiple-versions = "allow"
