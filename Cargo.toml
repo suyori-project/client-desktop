@@ -21,8 +21,8 @@ libloading = "0.8"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-suyori-client-core = { version = "0.1.0", git = "https://github.com/suyori-project/client-core", rev = "b03a9a2243f185083609959a6e0d14ab308fbbde" }
-suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "df54ad80fbcccd8d5822c88670abd6800d824b43" }
+suyori-client-core = { version = "0.1.0", git = "https://github.com/suyori-project/client-core", rev = "4c543055f261c44c9a93caf3a786355e4191fc01" }
+suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "f2deb85345679ed53352d5b0cf6e57e44abe9209" }
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["serde-well-known", "formatting", "parsing"] }

@@ -2,6 +2,16 @@
 use super::*;
 use suyori_contracts::suyori::api::v1::{StopPlaybackSessionRequest, StopPlaybackSessionResponse};
 impl PlaybackService for MockDesktopApi {
+    unsupported_rpc!(
+        list_playback_options,
+        ListPlaybackOptionsRequest,
+        ListPlaybackOptionsResponse
+    );
+    unsupported_rpc!(
+        report_playback_failure,
+        ReportPlaybackFailureRequest,
+        ReportPlaybackFailureResponse
+    );
     unsupported_rpc!(fetch_subtitle, FetchSubtitleRequest, FetchSubtitleResponse);
 
     async fn stop_playback_session<'a>(
@@ -26,6 +36,10 @@ impl PlaybackService for MockDesktopApi {
     ) -> ServiceResult<impl Encodable<ResolvePlaybackResponse> + Send + use<'a>> {
         self.record_auth(&ctx);
         let req = request.to_owned_message();
+        assert!(!req.acquire_uncached);
+        assert!(!req.bypass_discovery_cache);
+        assert!(req.acquisition_session_id.is_none());
+        assert!(req.exclude_option_ids.is_empty());
         let client = req.client.into_option().expect("client capabilities");
         assert_eq!(client.player_engine, "libmpv");
         assert!(client.supports_embedded_fonts);
