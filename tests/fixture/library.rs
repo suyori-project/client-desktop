@@ -109,6 +109,12 @@ impl LibraryService for MockDesktopApi {
 }
 
 impl MediaService for MockDesktopApi {
+    unsupported_rpc!(
+        get_airing_schedule,
+        GetAiringScheduleRequest,
+        GetAiringScheduleResponse
+    );
+
     async fn get_media<'a>(
         &'a self,
         _ctx: RequestContext,
