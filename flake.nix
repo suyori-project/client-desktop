@@ -44,8 +44,8 @@
             cargoLock = {
               lockFile = ./Cargo.lock;
               outputHashes = {
-                "suyori-client-core-0.1.0" = "sha256-IHMvaFihPU2Bof5fwRB3ubEbtM04fcSHEHIsDydiLBA=";
-                "suyori-contracts-0.1.0" = "sha256-OT/jCM3aaL8izoeB6p1Ezu572ZVLOj6xyOstszXIAec=";
+                "suyori-client-core-0.1.0" = "sha256-vpG226Vap81NU9GqdfmNZw0WYTS30s0lU5eKvtnh6tM=";
+                "suyori-contracts-0.1.0" = "sha256-k+SrDic1MzQpP1p1YKZ6/f788R5dREG4v058wW4eHq8=";
               };
             };
             nativeBuildInputs = [
