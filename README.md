@@ -50,7 +50,9 @@ bash tests/media/make.sh target/probe.mkv
 bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor target/probe.mkv
 ```
 
-The [CI workflow](.github/workflows/ci.yml) includes the Windows procedure. Both jobs can use Mesa software rendering. These checks measure playback and composition independently of hardware acceleration.
+The [CI workflow](.github/workflows/ci.yml) includes the Windows procedure. Both jobs can use software rendering to measure playback and composition independently of hardware acceleration.
+
+For the zero-copy GPUI + `libmpv` composition prototype (Wayland DMA-BUF / Vulkan and Windows D3D11), see [`docs/gpui-prototype.md`](docs/gpui-prototype.md) and [`crates/gpui-prototype`](crates/gpui-prototype).
 
 ## Development
 

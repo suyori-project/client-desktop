@@ -22,7 +22,20 @@ def rust_notices(platform, output):
             ]
         )
     )
-    active = {node["id"] for node in metadata["resolve"]["nodes"]}
+    resolve = metadata["resolve"]
+    root_id = resolve.get("root")
+    if root_id:
+        by_id = {node["id"]: node for node in resolve["nodes"]}
+        active = set()
+        stack = [root_id]
+        while stack:
+            current = stack.pop()
+            if current in active or current not in by_id:
+                continue
+            active.add(current)
+            stack.extend(by_id[current].get("dependencies", []))
+    else:
+        active = {node["id"] for node in resolve["nodes"]}
     packages = [p for p in metadata["packages"] if p["id"] in active and p["source"]]
     if not packages:
         raise ValueError("Missing Rust dependency graph")

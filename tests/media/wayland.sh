@@ -6,8 +6,13 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d)
 export LIBGL_ALWAYS_SOFTWARE=1
+extra_flags=()
+if weston --help 2>&1 | grep -q -- '--fake-seat'; then
+    extra_flags+=(--fake-seat)
+fi
 weston --backend=headless-backend.so --shell=kiosk-shell.so --no-config \
   --idle-time=0 --socket=suyori-playback --width=960 --height=540 \
+  "${extra_flags[@]}" \
   --log="$XDG_RUNTIME_DIR/weston.log" &
 weston_pid=$!
 # shellcheck disable=SC2329  # Invoked by the EXIT trap.
