@@ -1,3 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    ".",
+    "crates/gpui-prototype",
+]
+default-members = ["."]
+
 [package]
 name = "suyori-desktop"
 version = "0.1.0"

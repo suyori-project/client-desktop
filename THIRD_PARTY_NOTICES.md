@@ -23,6 +23,8 @@ The Nix package uses the media libraries provided by Nixpkgs. Its own versions, 
 
 The portable packages include the target's Cargo dependency inventory and license texts in `licenses/rust.txt`. These cover the public client library and contracts, ConnectRPC, Tokio, eframe, egui, glow, rustls, AWS-LC and other dependencies. The default UI fonts include [Hack](licenses/fonts/Hack-Regular.txt), [Ubuntu](licenses/fonts/UFL.txt), [Noto Emoji](licenses/fonts/OFL.txt) and the [emoji icon font](licenses/fonts/emoji-icon-font-mit-license.txt).
 
+The workspace prototype crate ([`crates/gpui-prototype`](crates/gpui-prototype), not yet included in the AppImage or portable ZIP) additionally depends on `bite-gpui` 1.25.203 (Apache-2.0), `wgpu` 30.0.2 (MIT OR Apache-2.0), `ash` 0.38 (MIT OR Apache-2.0, Linux), and `windows` 0.62 (MIT OR Apache-2.0, Windows), audited via [`deny.toml`](deny.toml) and documented in [`docs/gpui-prototype.md`](docs/gpui-prototype.md).
+
 ## Playback test dependencies
 
 The Windows test runner downloads [mpv and FFmpeg](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and [Mesa](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2) using the SHA-256 digests in [windows.ps1](tests/media/windows.ps1). The FFmpeg executable includes GPL, version 3, libx265 and libass support. It generates local media with an attached font. The test binaries, media and font stay on the test runner. The portable ZIP test loads the packaged libmpv and supplies only a test OpenGL driver in the disposable extraction directory.
