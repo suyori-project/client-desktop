@@ -8,7 +8,7 @@
 #![cfg(target_os = "windows")]
 #![allow(unsafe_code)]
 
-use gpui::DirectXSource;
+use gpui::{DirectXSource, SurfaceSource};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
@@ -72,7 +72,7 @@ impl WindowsBridge {
         mpv: &MpvClient,
         width: u32,
         height: u32,
-    ) -> Result<(DirectXSource, bool)> {
+    ) -> Result<(SurfaceSource, bool)> {
         let width = width.max(1);
         let height = height.max(1);
 
@@ -96,7 +96,7 @@ impl WindowsBridge {
         }
 
         Ok((
-            DirectXSource::Texture(self.slots[self.current].clone()),
+            SurfaceSource::DirectX(DirectXSource::Texture(self.slots[self.current].clone())),
             changed,
         ))
     }

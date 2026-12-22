@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            weston libmpv2 ffmpeg fonts-dejavu-core libgl1-mesa-dri libegl1 \
+            weston labwc libmpv2 ffmpeg fonts-dejavu-core libgl1-mesa-dri libegl1 \
             mesa-vulkan-drivers libvulkan1 jq pkg-config \
             libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb1-dev libxcb-xkb-dev libwayland-dev
@@ -70,6 +70,8 @@ jobs:
           fi
           jq -e '.seamless_scene_graph_verified == false' "$RUNNER_TEMP/negative.json"
       - name: Check GPUI zero-copy Wayland composition, alpha overlay, resize, subtitles, and seek
+        env:
+          SUYORI_WAYLAND_COMPOSITOR: labwc
         run: |
           for attempt in 1 2 3; do
             echo "Verifying GPUI zero-copy Wayland session $attempt"
@@ -86,6 +88,8 @@ jobs:
             ' "$RUNNER_TEMP/gpui-$attempt.json" > /dev/null
           done
       - name: Reject missing subtitles (GPUI prototype)
+        env:
+          SUYORI_WAYLAND_COMPOSITOR: labwc
         run: |
           if bash tests/media/wayland.sh target/debug/suyori-gpui-prototype --probe-compositor "$RUNNER_TEMP/bare.mkv" > "$RUNNER_TEMP/gpui-negative.json"; then
             exit 1

@@ -337,6 +337,7 @@ pub fn verify_compositor(source: PathBuf) -> Result<serde_json::Value, Prototype
             size(px(INITIAL_SIZE[0] as f32), px(INITIAL_SIZE[1] as f32)),
             cx,
         );
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
@@ -349,6 +350,7 @@ pub fn verify_compositor(source: PathBuf) -> Result<serde_json::Value, Prototype
         let writer_open = writer.clone();
         let opened = cx.open_window(options, move |_, cx| {
             cx.new(|_| {
+                #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
                 let mut player = player;
                 #[cfg(target_os = "linux")]
                 player.set_wl_display(metrics_for_view.wl_display());

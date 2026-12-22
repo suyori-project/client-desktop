@@ -4,7 +4,9 @@
 
 #![allow(unsafe_code)]
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+#[cfg(target_os = "linux")]
+use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_int};
 use std::path::Path;
 use std::ptr;
 
