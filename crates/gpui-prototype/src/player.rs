@@ -16,6 +16,8 @@ use crate::interop::linux_bridge::{LinuxBridge, LinuxFrame};
 use crate::interop::windows_d3d11::WindowsBridge;
 #[cfg(target_os = "linux")]
 use crate::mpv::abi::Handle;
+#[cfg(target_os = "linux")]
+use crate::probe_renderer::ProbeRendererMetrics;
 
 /// Zero-copy `libmpv` playback controller composited inside a GPUI `gpu_canvas`.
 pub(crate) struct VideoPlayer {
@@ -24,6 +26,8 @@ pub(crate) struct VideoPlayer {
     pending_source: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     wl_display: Option<Handle>,
+    #[cfg(target_os = "linux")]
+    probe_metrics: Option<ProbeRendererMetrics>,
     #[cfg(target_os = "linux")]
     bridge: Option<LinuxBridge>,
     #[cfg(target_os = "windows")]
@@ -43,16 +47,19 @@ impl VideoPlayer {
             pending_source: Some(source),
             #[cfg(target_os = "linux")]
             wl_display: None,
+            #[cfg(target_os = "linux")]
+            probe_metrics: None,
             bridge: None,
             target_size: [0, 0],
             resize_count: 0,
         })
     }
 
-    /// Record the native `wl_display*` handle when known (used for Linux VA-API `hwdec`).
+    /// Attach probe-mode Wayland metrics (`wl_display*` + capture-device bridge for `OPAQUE_FD`).
     #[cfg(target_os = "linux")]
-    pub(crate) fn set_wl_display(&mut self, wl_display: Option<Handle>) {
-        self.wl_display = wl_display;
+    pub(crate) fn set_probe_metrics(&mut self, metrics: ProbeRendererMetrics) {
+        self.wl_display = metrics.wl_display();
+        self.probe_metrics = Some(metrics);
     }
 
     /// Poll `libmpv` events into [`Self::state`].
@@ -170,7 +177,12 @@ impl VideoPlayer {
                     "GPUI Linux window did not lend a Vulkan wgpu device".into(),
                 )
             })?;
-        self.bridge = Some(LinuxBridge::new(device, &mut self.mpv, self.wl_display)?);
+        self.bridge = Some(LinuxBridge::new(
+            device,
+            &mut self.mpv,
+            self.wl_display,
+            self.probe_metrics.clone(),
+        )?);
         Ok(())
     }
 

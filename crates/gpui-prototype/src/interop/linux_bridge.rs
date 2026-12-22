@@ -22,6 +22,7 @@ use crate::interop::linux_slots::{
 use crate::interop::linux_vk::inspect_vulkan_device;
 use crate::interop::mpv_client::MpvClient;
 use crate::mpv::abi::Handle;
+use crate::probe_renderer::ProbeRendererMetrics;
 
 type Result<T> = std::result::Result<T, PrototypeError>;
 
@@ -40,6 +41,7 @@ pub(crate) struct LinuxBridge {
     adapter_name: String,
     transport_name: &'static str,
     capabilities: Option<DmaBufCapabilities>,
+    probe_metrics: Option<ProbeRendererMetrics>,
     size: [u32; 2],
     slots: Vec<RingSlot>,
     current: usize,
@@ -51,6 +53,7 @@ impl LinuxBridge {
         device: Arc<wgpu::Device>,
         mpv: &mut MpvClient,
         wl_display: Option<Handle>,
+        probe_metrics: Option<ProbeRendererMetrics>,
     ) -> Result<Self> {
         let (adapter_name, is_cpu, render_node) = inspect_vulkan_device(&device)?;
         let capabilities = gpui_wgpu::dmabuf_capabilities(&device);
@@ -67,6 +70,7 @@ impl LinuxBridge {
             adapter_name,
             transport_name: "wayland-dmabuf-pending",
             capabilities,
+            probe_metrics,
             size: [0, 0],
             slots: Vec::new(),
             current: 0,
@@ -132,8 +136,9 @@ impl LinuxBridge {
     fn reallocate_ring(&mut self, width: u32, height: u32) -> Result<()> {
         self.clear_slots();
         let caps = self.capabilities.as_ref();
+        let metrics = self.probe_metrics.as_ref();
 
-        match allocate_egl_export_ring(&self.egl, &self.device, caps, width, height) {
+        match allocate_egl_export_ring(&self.egl, &self.device, caps, metrics, width, height) {
             Ok(slots) => {
                 self.slots = slots;
                 self.size = [width, height];
@@ -142,7 +147,8 @@ impl LinuxBridge {
                 Ok(())
             }
             Err(err_egl) => {
-                match allocate_vk_dmabuf_ring(&self.egl, &self.device, caps, width, height) {
+                match allocate_vk_dmabuf_ring(&self.egl, &self.device, caps, metrics, width, height)
+                {
                     Ok(slots) => {
                         self.slots = slots;
                         self.size = [width, height];
@@ -151,7 +157,13 @@ impl LinuxBridge {
                         Ok(())
                     }
                     Err(err_vk_dmabuf) => {
-                        match allocate_vk_opaque_ring(&self.egl, &self.device, width, height) {
+                        match allocate_vk_opaque_ring(
+                            &self.egl,
+                            &self.device,
+                            metrics,
+                            width,
+                            height,
+                        ) {
                             Ok(slots) => {
                                 self.slots = slots;
                                 self.size = [width, height];
@@ -172,7 +184,7 @@ impl LinuxBridge {
 
     fn clear_slots(&mut self) {
         let slots = std::mem::take(&mut self.slots);
-        destroy_slot_list(&self.egl, &self.device, slots);
+        destroy_slot_list(&self.egl, &self.device, self.probe_metrics.as_ref(), slots);
         self.size = [0, 0];
         self.current = 0;
     }

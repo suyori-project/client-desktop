@@ -1,13 +1,13 @@
-//! Vulkan external-memory helpers (`VK_EXT_external_memory_dma_buf` and
-//! `VK_KHR_external_memory_fd`) backing Linux zero-copy interop with `libmpv`.
+//! Vulkan external-memory helpers (`VK_EXT_external_memory_dma_buf`) and physical
+//! device inspection backing Linux zero-copy interop with `libmpv`.
 //!
-//! All `unsafe` Vulkan FFI calls are isolated to this module.
+//! All `unsafe` Vulkan FFI calls are isolated to this module and `linux_vk_opaque.rs`.
 
 #![cfg(target_os = "linux")]
 #![allow(unsafe_code)]
 
 use std::ffi::CStr;
-use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{FromRawFd, OwnedFd};
 
 use ash::vk;
 
@@ -175,151 +175,6 @@ pub(crate) fn allocate_vk_dmabuf_image(
     }
 }
 
-/// Allocate a Vulkan `OPAQUE_FD` image adopted into `wgpu::Texture` (`Rgba8UnormSrgb`).
-pub(crate) fn allocate_vk_opaque_texture(
-    device: &wgpu::Device,
-    width: u32,
-    height: u32,
-) -> Result<(wgpu::Texture, i32, u64)> {
-    // SAFETY: Borrows the Vulkan HAL device to create an exportable `OPAQUE_FD` image
-    // and adopt it into a `wgpu::Texture`.
-    let hal = unsafe { device.as_hal::<wgpu::hal::vulkan::Api>() }
-        .ok_or_else(|| PrototypeError::GpuInterop("Vulkan HAL unavailable".into()))?;
-    if !hal
-        .enabled_device_extensions()
-        .contains(&vk::KHR_EXTERNAL_MEMORY_FD_NAME)
-    {
-        return Err(PrototypeError::GpuInterop(
-            "VK_KHR_external_memory_fd not enabled on GPUI device".into(),
-        ));
-    }
-
-    let instance = hal.shared_instance().raw_instance();
-    let physical = hal.raw_physical_device();
-    let raw = hal.raw_device();
-
-    let mut ext_info = vk::ExternalMemoryImageCreateInfo::default()
-        .handle_types(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-    let img_info = vk::ImageCreateInfo::default()
-        .push_next(&mut ext_info)
-        .flags(vk::ImageCreateFlags::MUTABLE_FORMAT)
-        .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::COLOR_ATTACHMENT)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .initial_layout(vk::ImageLayout::UNDEFINED);
-
-    // SAFETY: Creates the Vulkan image, allocates dedicated exportable memory, exports an
-    // opaque FD, and transfers Vulkan resource ownership into `wgpu::Texture`'s drop callback.
-    unsafe {
-        let image = raw
-            .create_image(&img_info, None)
-            .map_err(|e| PrototypeError::GpuInterop(format!("vkCreateImage(opaque): {e:?}")))?;
-        let req = raw.get_image_memory_requirements(image);
-        let mem_type = find_device_local_memory(instance, physical, req.memory_type_bits)
-            .ok_or_else(|| {
-                raw.destroy_image(image, None);
-                PrototypeError::GpuInterop("no matching Vulkan memory type for OPAQUE_FD".into())
-            })?;
-        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
-        let mut export = vk::ExportMemoryAllocateInfo::default()
-            .handle_types(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-        let alloc_info = vk::MemoryAllocateInfo::default()
-            .push_next(&mut export)
-            .push_next(&mut dedicated)
-            .allocation_size(req.size)
-            .memory_type_index(mem_type);
-        let memory = match raw.allocate_memory(&alloc_info, None) {
-            Ok(m) => m,
-            Err(e) => {
-                raw.destroy_image(image, None);
-                return Err(PrototypeError::GpuInterop(format!(
-                    "vkAllocateMemory(opaque): {e:?}"
-                )));
-            }
-        };
-        if let Err(e) = raw.bind_image_memory(image, memory, 0) {
-            raw.free_memory(memory, None);
-            raw.destroy_image(image, None);
-            return Err(PrototypeError::GpuInterop(format!(
-                "vkBindImageMemory(opaque): {e:?}"
-            )));
-        }
-
-        let fd_ext = ash::khr::external_memory_fd::Device::new(instance, raw);
-        let fd_info = vk::MemoryGetFdInfoKHR::default()
-            .memory(memory)
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
-        let raw_fd = match fd_ext.get_memory_fd(&fd_info) {
-            Ok(fd) => fd,
-            Err(e) => {
-                raw.free_memory(memory, None);
-                raw.destroy_image(image, None);
-                return Err(PrototypeError::GpuInterop(format!(
-                    "vkGetMemoryFdKHR(opaque): {e:?}"
-                )));
-            }
-        };
-        let owned_fd = OwnedFd::from_raw_fd(raw_fd);
-
-        let raw_device_owned = raw.clone();
-        let drop_callback = Box::new(move || {
-            // SAFETY: Invoked once `wgpu` completes all GPU work referencing this texture.
-            raw_device_owned.destroy_image(image, None);
-            raw_device_owned.free_memory(memory, None);
-        });
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let hal_desc = wgpu::hal::TextureDescriptor {
-            label: Some("suyori_mpv_opaque_fd"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUses::RESOURCE,
-            memory_flags: wgpu::hal::MemoryFlags::empty(),
-            view_formats: vec![],
-        };
-        let hal_tex = hal.texture_from_raw(
-            image,
-            &hal_desc,
-            Some(drop_callback),
-            wgpu::hal::vulkan::TextureMemory::External,
-        );
-        drop(hal);
-
-        let wgpu_desc = wgpu::TextureDescriptor {
-            label: Some("suyori_mpv_opaque_fd"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        };
-        let texture = device.create_texture_from_hal::<wgpu::hal::vulkan::Api>(
-            hal_tex,
-            &wgpu_desc,
-            wgpu::TextureUses::RESOURCE,
-        );
-        Ok((texture, owned_fd.into_raw_fd(), req.size))
-    }
-}
-
 /// Destroy caller-owned Vulkan image and memory after GL/EGL resources are released.
 pub(crate) fn destroy_vk_image_mem(
     device: &wgpu::Device,
@@ -336,7 +191,7 @@ pub(crate) fn destroy_vk_image_mem(
     }
 }
 
-fn find_device_local_memory(
+pub(super) fn find_device_local_memory(
     instance: &ash::Instance,
     physical: vk::PhysicalDevice,
     type_bits: u32,

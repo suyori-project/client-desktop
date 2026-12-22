@@ -20,6 +20,9 @@ mod linux_slots;
 #[cfg(target_os = "linux")]
 #[path = "linux_vk.rs"]
 pub(crate) mod linux_vk;
+#[cfg(target_os = "linux")]
+#[path = "linux_vk_opaque.rs"]
+pub(crate) mod linux_vk_opaque;
 #[path = "mpv_client.rs"]
 pub(crate) mod mpv_client;
 #[path = "mpv_loader.rs"]

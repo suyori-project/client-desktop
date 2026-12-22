@@ -353,7 +353,7 @@ pub fn verify_compositor(source: PathBuf) -> Result<serde_json::Value, Prototype
                 #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
                 let mut player = player;
                 #[cfg(target_os = "linux")]
-                player.set_wl_display(metrics_for_view.wl_display());
+                player.set_probe_metrics(metrics_for_view.clone());
 
                 let probe_ctx = ProbeContext {
                     probe: Probe::new(),

@@ -10,10 +10,14 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use gpui::{DevicePixels, GpuPreference, GpuRenderer, GpuSpecs, Scene, Size};
+use gpui::{
+    CustomRenderPrimitive, DevicePixels, GpuPreference, GpuRenderer, GpuSpecs,
+    ImportedTextureHandle, Scene, Size,
+};
 use gpui_engine::{PixelBuffer, PlatformAtlas, SceneRenderer};
 use gpui_platform::{PlatformRenderer, RendererFactory, RendererTarget};
 use gpui_wgpu::{WgpuContextSlot, WgpuHeadlessRenderer, WgpuRenderer, WgpuSurfaceConfig};
@@ -21,11 +25,13 @@ use gpui_wgpu::{WgpuContextSlot, WgpuHeadlessRenderer, WgpuRenderer, WgpuSurface
 use crate::interop::wayland_handles::WaylandRawHandles;
 use crate::mpv::abi::Handle;
 
-/// Shared counters captured from the real Wayland renderer during verification.
+/// Shared counters and capture-device handle for `--probe-compositor` verification.
 #[derive(Clone, Default)]
 pub(crate) struct ProbeRendererMetrics {
     presented_frames: Arc<AtomicU64>,
     wl_display: Arc<AtomicU64>,
+    capture_device: Arc<Mutex<Option<Arc<wgpu::Device>>>>,
+    capture_textures: Arc<Mutex<HashMap<usize, ImportedTextureHandle>>>,
 }
 
 impl ProbeRendererMetrics {
@@ -39,6 +45,47 @@ impl ProbeRendererMetrics {
         let addr = self.wl_display.load(Ordering::Relaxed) as usize;
         (addr != 0).then_some(addr as Handle)
     }
+
+    /// Return the same-GPU `WgpuHeadlessRenderer` device for zero-copy `OPAQUE_FD` probe capture.
+    pub(crate) fn capture_device(&self) -> Option<Arc<wgpu::Device>> {
+        self.capture_device
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    /// Register a zero-copy capture-device handle paired with an onscreen `ImportedTextureHandle`.
+    pub(crate) fn register_capture_texture(
+        &self,
+        onscreen: &ImportedTextureHandle,
+        capture: ImportedTextureHandle,
+    ) {
+        let key = handle_key(onscreen);
+        if let Ok(mut map) = self.capture_textures.lock() {
+            map.insert(key, capture);
+        }
+    }
+
+    /// Remove a previously registered capture-device handle when a ring slot is freed.
+    pub(crate) fn unregister_capture_texture(&self, onscreen: &ImportedTextureHandle) {
+        let key = handle_key(onscreen);
+        if let Ok(mut map) = self.capture_textures.lock() {
+            map.remove(&key);
+        }
+    }
+
+    fn resolve_capture_texture(&self, onscreen: &ImportedTextureHandle) -> ImportedTextureHandle {
+        let key = handle_key(onscreen);
+        self.capture_textures
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&key).cloned())
+            .unwrap_or_else(|| onscreen.clone())
+    }
+}
+
+fn handle_key(handle: &ImportedTextureHandle) -> usize {
+    Arc::as_ptr(&handle.payload).cast::<()>() as usize
 }
 
 /// Factory passed via `WindowOptions::renderer_factory` in `--probe-compositor` mode.
@@ -87,7 +134,7 @@ impl RendererFactory for ProbeWaylandRendererFactory {
         let onscreen = WgpuRenderer::new(slot, &handles, config, None, GpuPreference::Auto)?;
 
         // Pin `capture` to the exact same physical adapter that `onscreen` selected so
-        // DMA-BUF imports validate against the identical driver and modifier table.
+        // DMA-BUF and `OPAQUE_FD` imports validate against the identical driver and GPU.
         let preference = match onscreen.gpu_specs() {
             Some(specs) => {
                 let target_name = specs.device_name;
@@ -98,6 +145,11 @@ impl RendererFactory for ProbeWaylandRendererFactory {
             None => GpuPreference::Auto,
         };
         let capture = WgpuHeadlessRenderer::with_gpu_preference(preference)?;
+        if let Some((capture_dev, _)) = GpuRenderer::device(&capture)
+            && let Ok(mut guard) = self.metrics.capture_device.lock()
+        {
+            *guard = Some(capture_dev);
+        }
 
         Ok(Box::new(ProbeWaylandRenderer {
             onscreen,
@@ -107,7 +159,7 @@ impl RendererFactory for ProbeWaylandRendererFactory {
     }
 }
 
-/// Dual-target Wayland renderer: presents live frames to Weston and captures scenes on demand.
+/// Dual-target Wayland renderer: presents live frames to the compositor and captures scenes on demand.
 pub(crate) struct ProbeWaylandRenderer {
     onscreen: WgpuRenderer,
     capture: WgpuHeadlessRenderer,
@@ -134,7 +186,48 @@ impl SceneRenderer for ProbeWaylandRenderer {
     }
 
     fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
-        self.capture.render_scene(scene, size)
+        if scene.custom.is_empty() {
+            return self.capture.render_scene(scene, size);
+        }
+        let mut remapped = Scene::default();
+        remapped.shadows.clone_from(&scene.shadows);
+        remapped.quads.clone_from(&scene.quads);
+        remapped.paths.clone_from(&scene.paths);
+        remapped.underlines.clone_from(&scene.underlines);
+        remapped
+            .monochrome_sprites
+            .clone_from(&scene.monochrome_sprites);
+        remapped
+            .subpixel_sprites
+            .clone_from(&scene.subpixel_sprites);
+        remapped
+            .polychrome_sprites
+            .clone_from(&scene.polychrome_sprites);
+        remapped.surfaces.clone_from(&scene.surfaces);
+        remapped.custom = scene
+            .custom
+            .iter()
+            .map(|primitive| match primitive {
+                CustomRenderPrimitive::Texture {
+                    order,
+                    handle,
+                    bounds,
+                    content_mask,
+                    radii,
+                    opacity,
+                    flip_v,
+                } => CustomRenderPrimitive::Texture {
+                    order: *order,
+                    handle: self.metrics.resolve_capture_texture(handle),
+                    bounds: *bounds,
+                    content_mask: *content_mask,
+                    radii: *radii,
+                    opacity: *opacity,
+                    flip_v: *flip_v,
+                },
+            })
+            .collect();
+        self.capture.render_scene(&remapped, size)
     }
 
     fn read_pixels(&mut self) -> anyhow::Result<PixelBuffer> {

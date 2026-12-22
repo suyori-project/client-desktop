@@ -1,10 +1,10 @@
 //! GPU-resident double-buffered ring-slot allocators for Linux Wayland zero-copy interop.
 
 #![cfg(target_os = "linux")]
-#![allow(unsafe_code)]
+#![forbid(unsafe_code)]
 
 use std::ffi::c_uint;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 
 use ash::vk;
 use gpui::{
@@ -18,9 +18,9 @@ use crate::interop::linux_bridge::LinuxFrame;
 use crate::interop::linux_egl::EglContextHandle;
 use crate::interop::linux_egl_api::EglImage;
 use crate::interop::linux_egl_dmabuf::DmaBufImportDesc;
-use crate::interop::linux_vk::{
-    allocate_vk_dmabuf_image, allocate_vk_opaque_texture, destroy_vk_image_mem,
-};
+use crate::interop::linux_vk::{allocate_vk_dmabuf_image, destroy_vk_image_mem};
+use crate::interop::linux_vk_opaque::{allocate_vk_opaque_texture, import_vk_opaque_texture};
+use crate::probe_renderer::ProbeRendererMetrics;
 
 type Result<T> = std::result::Result<T, PrototypeError>;
 
@@ -45,6 +45,7 @@ pub(super) enum SlotBacking {
     VkOpaqueFd {
         mem_obj: c_uint,
         _texture: wgpu::Texture,
+        _capture_texture: Option<wgpu::Texture>,
         handle: ImportedTextureHandle,
     },
 }
@@ -70,6 +71,7 @@ pub(super) fn allocate_egl_export_ring(
     egl: &EglContextHandle,
     device: &wgpu::Device,
     capabilities: Option<&DmaBufCapabilities>,
+    probe_metrics: Option<&ProbeRendererMetrics>,
     width: u32,
     height: u32,
 ) -> Result<Vec<RingSlot>> {
@@ -80,7 +82,7 @@ pub(super) fn allocate_egl_export_ring(
             Ok(exp) => exp,
             Err(err) => {
                 egl.destroy_slot(fbo, tex, None, None);
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(err);
             }
         };
@@ -88,7 +90,7 @@ pub(super) fn allocate_egl_export_ring(
             Some(fmt) => fmt,
             None => {
                 egl.destroy_slot(fbo, tex, Some(exported.egl_image), None);
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(PrototypeError::GpuInterop(format!(
                     "unsupported exported DRM fourcc {:#x}",
                     exported.fourcc
@@ -99,7 +101,7 @@ pub(super) fn allocate_egl_export_ring(
             || !supports_dmabuf(capabilities, format, exported.modifier)
         {
             egl.destroy_slot(fbo, tex, Some(exported.egl_image), None);
-            destroy_slot_list(egl, device, slots);
+            destroy_slot_list(egl, device, probe_metrics, slots);
             return Err(PrototypeError::GpuInterop(format!(
                 "exported modifier {:#x} is not directly importable by GPUI's Vulkan device",
                 exported.modifier
@@ -130,6 +132,7 @@ pub(super) fn allocate_vk_dmabuf_ring(
     egl: &EglContextHandle,
     device: &wgpu::Device,
     capabilities: Option<&DmaBufCapabilities>,
+    probe_metrics: Option<&ProbeRendererMetrics>,
     width: u32,
     height: u32,
 ) -> Result<Vec<RingSlot>> {
@@ -138,7 +141,14 @@ pub(super) fn allocate_vk_dmabuf_ring(
 
     // Try tiled modifiers first (required for GL FBO rendering on NVIDIA), then LINEAR.
     for modifier in candidates {
-        match allocate_vk_dmabuf_ring_with_modifier(egl, device, width, height, modifier) {
+        match allocate_vk_dmabuf_ring_with_modifier(
+            egl,
+            device,
+            probe_metrics,
+            width,
+            height,
+            modifier,
+        ) {
             Ok(slots) => return Ok(slots),
             Err(err) => last_err = err,
         }
@@ -149,6 +159,7 @@ pub(super) fn allocate_vk_dmabuf_ring(
 fn allocate_vk_dmabuf_ring_with_modifier(
     egl: &EglContextHandle,
     device: &wgpu::Device,
+    probe_metrics: Option<&ProbeRendererMetrics>,
     width: u32,
     height: u32,
     modifier: u64,
@@ -158,7 +169,7 @@ fn allocate_vk_dmabuf_ring_with_modifier(
         let alloc = match allocate_vk_dmabuf_image(device, width, height, modifier) {
             Ok(a) => a,
             Err(err) => {
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(err);
             }
         };
@@ -195,7 +206,7 @@ fn allocate_vk_dmabuf_ring_with_modifier(
             }
             Err(err) => {
                 destroy_vk_image_mem(device, alloc.image, alloc.memory);
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(err);
             }
         }
@@ -206,45 +217,69 @@ fn allocate_vk_dmabuf_ring_with_modifier(
 pub(super) fn allocate_vk_opaque_ring(
     egl: &EglContextHandle,
     device: &wgpu::Device,
+    probe_metrics: Option<&ProbeRendererMetrics>,
     width: u32,
     height: u32,
 ) -> Result<Vec<RingSlot>> {
+    let capture_device = probe_metrics.and_then(ProbeRendererMetrics::capture_device);
     let mut slots = Vec::with_capacity(SLOTS);
     for _ in 0..SLOTS {
-        let (texture, raw_fd, alloc_size) = match allocate_vk_opaque_texture(device, width, height)
-        {
-            Ok(v) => v,
-            Err(err) => {
-                destroy_slot_list(egl, device, slots);
-                return Err(err);
-            }
-        };
-        let handle = match texture
+        let alloc =
+            match allocate_vk_opaque_texture(device, width, height, capture_device.is_some()) {
+                Ok(v) => v,
+                Err(err) => {
+                    destroy_slot_list(egl, device, probe_metrics, slots);
+                    return Err(err);
+                }
+            };
+        let handle = match alloc
+            .texture
             .create_view(&wgpu::TextureViewDescriptor::default())
             .to_imported_handle()
         {
             Ok(h) => h,
             Err(err) => {
-                // SAFETY: Closes unconsumed FD when view creation fails.
-                unsafe { libc::close(raw_fd) };
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(PrototypeError::GpuInterop(err.to_string()));
             }
         };
-        match egl.import_opaque_fd_fbo(raw_fd, alloc_size, width, height) {
+
+        let capture_texture = match (&capture_device, alloc.capture_fd) {
+            (Some(cap_dev), Some(cap_fd)) => {
+                match import_vk_opaque_texture(cap_dev, cap_fd, alloc.alloc_size, width, height) {
+                    Ok(tex) => Some(tex),
+                    Err(err) => {
+                        destroy_slot_list(egl, device, probe_metrics, slots);
+                        return Err(err);
+                    }
+                }
+            }
+            _ => None,
+        };
+
+        let raw_gl_fd = alloc.gl_fd.into_raw_fd();
+        match egl.import_opaque_fd_fbo(raw_gl_fd, alloc.alloc_size, width, height) {
             Ok((mem_obj, tex, fbo)) => {
+                if let (Some(metrics), Some(cap_tex)) = (probe_metrics, &capture_texture)
+                    && let Ok(cap_handle) = cap_tex
+                        .create_view(&wgpu::TextureViewDescriptor::default())
+                        .to_imported_handle()
+                {
+                    metrics.register_capture_texture(&handle, cap_handle);
+                }
                 slots.push(RingSlot {
                     tex,
                     fbo,
                     backing: SlotBacking::VkOpaqueFd {
                         mem_obj,
-                        _texture: texture,
+                        _texture: alloc.texture,
+                        _capture_texture: capture_texture,
                         handle,
                     },
                 });
             }
             Err(err) => {
-                destroy_slot_list(egl, device, slots);
+                destroy_slot_list(egl, device, probe_metrics, slots);
                 return Err(err);
             }
         }
@@ -255,6 +290,7 @@ pub(super) fn allocate_vk_opaque_ring(
 pub(super) fn destroy_slot_list(
     egl: &EglContextHandle,
     device: &wgpu::Device,
+    probe_metrics: Option<&ProbeRendererMetrics>,
     slots: Vec<RingSlot>,
 ) {
     for slot in slots {
@@ -271,7 +307,12 @@ pub(super) fn destroy_slot_list(
                 egl.destroy_slot(slot.fbo, slot.tex, Some(egl_image), None);
                 destroy_vk_image_mem(device, vk_image, vk_memory);
             }
-            SlotBacking::VkOpaqueFd { mem_obj, .. } => {
+            SlotBacking::VkOpaqueFd {
+                mem_obj, handle, ..
+            } => {
+                if let Some(metrics) = probe_metrics {
+                    metrics.unregister_capture_texture(&handle);
+                }
                 egl.destroy_slot(slot.fbo, slot.tex, None, Some(mem_obj));
             }
         }
