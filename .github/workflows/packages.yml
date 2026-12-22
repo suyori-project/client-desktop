@@ -31,8 +31,10 @@ jobs:
       - name: Prepare source and license inputs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends squashfs-tools weston ffmpeg \
-            fonts-dejavu-core libgl1-mesa-dri libegl1 libasound2t64 libgnutls30t64
+          sudo apt-get install -y --no-install-recommends squashfs-tools labwc ffmpeg \
+            fonts-dejavu-core libgl1-mesa-dri libegl1 mesa-vulkan-drivers libvulkan1 \
+            libasound2t64 libgnutls30t64 pkg-config libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev libwayland-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash packaging/source.sh "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"

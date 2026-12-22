@@ -1,21 +1,13 @@
-[workspace]
-resolver = "2"
-members = [
-    ".",
-    "crates/gpui-prototype",
-]
-default-members = ["."]
-
 [package]
 name = "suyori-desktop"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
-description = "Pure-Rust native desktop client for Suyori with seamless GPU-composited libmpv playback on Linux (Wayland) and Windows."
+description = "Pure-Rust native desktop client for Suyori with declarative GPUI interface and seamless zero-copy GPU-composited libmpv playback on Linux (Wayland) and Windows."
 repository = "https://github.com/suyori-project/client-desktop"
 homepage = "https://github.com/suyori-project/docs"
-keywords = ["suyori", "desktop", "libmpv", "wayland", "media"]
+keywords = ["suyori", "desktop", "gpui", "libmpv", "wayland", "media"]
 categories = ["multimedia::video", "gui"]
 
 [[bin]]
@@ -23,17 +15,49 @@ name = "suyori-desktop"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland"] }
+anyhow = "1"
+async-channel = "2"
+dirs = "5"
+gpui = { package = "bite-gpui", version = "1.25.203", default-features = false, features = ["platform", "test-support"] }
 http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "http2"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "aws-lc-rs", "tls12"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "tokio"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 libloading = "0.8"
+open = "5"
 raw-window-handle = "0.6"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pki-types = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+smallvec = "1"
 suyori-client-core = { version = "0.1.0", git = "https://github.com/suyori-project/client-core", rev = "4c543055f261c44c9a93caf3a786355e4191fc01" }
 suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "f2deb85345679ed53352d5b0cf6e57e44abe9209" }
 tempfile = "3"
 thiserror = "2"
-time = { version = "0.3", features = ["serde-well-known", "formatting", "parsing"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+time = { version = "0.3", features = ["serde-well-known", "formatting", "parsing", "local-offset"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v7"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = "0.38"
+gpui_engine = { package = "bite-gp-engine", version = "1.25.203" }
+gpui_platform = { package = "bite-gp-platform", version = "1.25.203" }
+gpui_wgpu = { package = "bite-gp-wgpu", version = "1.25.203", features = ["headless"] }
+libc = "0.2"
+wgpu = { version = "30.0.1", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_windows = { package = "bite-gp-windows", version = "1.25.203" }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }

@@ -26,7 +26,10 @@ WINDOWS_LIBS = {
         "avrt",
         "bcrypt",
         "crypt32",
+        "d3d11",
+        "d3dcompiler_47",
         "dwmapi",
+        "dxgi",
         "gdi32",
         "imm32",
         "kernel32",
@@ -41,6 +44,7 @@ WINDOWS_LIBS = {
         "shlwapi",
         "user32",
         "uxtheme",
+        "version",
         "ws2_32",
     ]
 }
@@ -79,16 +83,16 @@ def flags(path, expected):
 
 
 def configuration(work, windows):
-    mpv = flags(
-        work / "build-mpv/config.h",
-        {
-            "HAVE_GPL": 0,
-            "HAVE_GL": 1,
-            "HAVE_LIBASS": 1,
-            "HAVE_LIBPLACEBO": 1,
-            "HAVE_WASAPI" if windows else "HAVE_ALSA": 1,
-        },
-    )
+    mpv_expected = {
+        "HAVE_GPL": 0,
+        "HAVE_GL": 1,
+        "HAVE_LIBASS": 1,
+        "HAVE_LIBPLACEBO": 1,
+        "HAVE_WASAPI" if windows else "HAVE_ALSA": 1,
+    }
+    if windows:
+        mpv_expected["HAVE_D3D11"] = 1
+    mpv = flags(work / "build-mpv/config.h", mpv_expected)
     ffmpeg = flags(
         work / "build-ffmpeg/config.h",
         {
@@ -163,7 +167,15 @@ def stage(platform, work, destination):
 
     notices = destination / "licenses/media"
     names = NOTICES.copy()
-    if not windows:
+    if windows:
+        names += [
+            "shaderc/LICENSE",
+            "glslang/LICENSE.txt",
+            "SPIRV-Headers/LICENSE",
+            "SPIRV-Tools/LICENSE",
+            "SPIRV-Cross/LICENSE",
+        ]
+    else:
         names += [
             "type2-runtime/LICENSE",
             "fuse/LICENSE",

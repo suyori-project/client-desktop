@@ -36,10 +36,15 @@ case "$platform" in
         font_provider=-Ddirectwrite=enabled
         export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
         cross=(--cross-file "$scripts/mingw.ini")
-        cmake_args=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix)
+        cmake_args=(
+            -DCMAKE_SYSTEM_NAME=Windows
+            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix
+        )
         ff_target=(--enable-cross-compile --arch=x86_64 --target-os=mingw32
             --cross-prefix=x86_64-w64-mingw32- --enable-schannel)
         mpv_target=(-Dwasapi=enabled -Dwin32-threads=enabled
+            -Dshaderc=enabled -Dspirv-cross=enabled -Dd3d11=enabled
             '-Dc_link_args=-static -static-libgcc -Wl,--no-insert-timestamp')
         ;;
     *) echo 'Expected linux or windows' >&2; exit 1 ;;
@@ -84,12 +89,48 @@ mkdir build-ffmpeg
     make -j "$jobs" install
 )
 
-# libplacebo uses C++ conversion functions but its static pkg-config file
-# omits the C++ standard library when the consumer is a C program.
+# libplacebo, shaderc, and SPIRV-Cross use C++ functions; link libstdc++ explicitly.
 cxx=-lstdc++
 if [[ $platform == windows ]]; then
     cxx=$(x86_64-w64-mingw32-g++-posix -print-file-name=libstdc++.a)
     test -f "$cxx"
+
+    # Build static shaderc + SPIRV-Cross for native Windows D3D11 zero-copy rendering in libmpv.
+    ln -s "$work/glslang" shaderc/third_party/glslang
+    ln -s "$work/SPIRV-Tools" shaderc/third_party/spirv-tools
+    ln -s "$work/SPIRV-Headers" shaderc/third_party/spirv-headers
+    cmake -G Ninja -B build-shaderc -S shaderc -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
+        -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSHADERC_SKIP_PROGRAMS=ON \
+        -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+        -DENABLE_GLSLANG_BINARIES=OFF -DENABLE_CTEST=OFF "${cmake_args[@]}"
+    ninja -C build-shaderc -j "$jobs" install
+    if [[ -f "$prefix/lib/pkgconfig/shaderc_combined.pc" ]]; then
+        cp "$prefix/lib/pkgconfig/shaderc_combined.pc" "$prefix/lib/pkgconfig/shaderc.pc"
+    fi
+    sed -i "/^Libs:/s|$| $cxx|" "$prefix/lib/pkgconfig/shaderc.pc"
+
+    cmake -G Ninja -B build-spirv-cross -S SPIRV-Cross -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_BUILD_TYPE=Release \
+        -DSPIRV_CROSS_STATIC=ON -DSPIRV_CROSS_SHARED=OFF -DSPIRV_CROSS_CLI=OFF \
+        -DSPIRV_CROSS_ENABLE_TESTS=OFF -DSPIRV_CROSS_ENABLE_C_API=ON \
+        -DSPIRV_CROSS_ENABLE_HLSL=ON -DSPIRV_CROSS_ENABLE_GLSL=ON \
+        -DSPIRV_CROSS_ENABLE_MSL=OFF -DSPIRV_CROSS_ENABLE_CPP=OFF \
+        -DSPIRV_CROSS_ENABLE_REFLECT=OFF -DSPIRV_CROSS_ENABLE_UTIL=OFF "${cmake_args[@]}"
+    ninja -C build-spirv-cross -j "$jobs" install
+    cat > "$prefix/lib/pkgconfig/spirv-cross-c-shared.pc" <<EOF
+prefix=$prefix
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include/spirv_cross
+
+Name: spirv-cross-c-shared
+Description: Static SPIRV-Cross C API for libmpv D3D11
+Version: 0.68.0
+Libs: -L\${libdir} -lspirv-cross-c -lspirv-cross-hlsl -lspirv-cross-glsl -lspirv-cross-core $cxx
+Cflags: -I\${includedir}
+EOF
 fi
 sed -i "/^Libs:/s|$| $cxx|" "$prefix/lib/pkgconfig/libplacebo.pc"
 # Link every local static dependency, while leaving system libraries dynamic.

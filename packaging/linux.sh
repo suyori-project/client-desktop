@@ -16,8 +16,8 @@ app=suyori-desktop-linux-x86_64.AppImage
     "dist/$app" --appimage-extract > /dev/null
 )
 bash tests/media/make.sh "$output/probe.mkv"
-bash tests/media/wayland.sh "$output/linux/dist/$app" --appimage-extract-and-run \
-    --probe-compositor "$output/probe.mkv" > "$output/proof.json"
+SUYORI_WAYLAND_COMPOSITOR=labwc bash tests/media/wayland.sh "$output/linux/dist/$app" \
+    --appimage-extract-and-run --probe-compositor "$output/probe.mkv" > "$output/proof.json"
 python3 packaging/verify.py linux "$output/linux/squashfs-root" "$output/proof.json"
 
 # Re-assemble from the same audited binaries and compare every byte.

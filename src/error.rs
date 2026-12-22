@@ -25,6 +25,10 @@ pub enum DesktopError {
     #[error("compositor error: {0}")]
     Compositor(String),
 
+    /// Zero-copy GPU interop initialization or frame sharing failure.
+    #[error("GPU interop error: {0}")]
+    GpuInterop(String),
+
     /// Dynamic `libmpv` loader or playback adapter error.
     #[error("libmpv render error: {0}")]
     Mpv(String),

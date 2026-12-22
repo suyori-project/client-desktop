@@ -20,11 +20,10 @@ player="$output/unpacked/Suyori"
 python packaging/package.py windows "$runtime" "$output/repeat"
 cmp "$output/dist/$archive" "$output/repeat/dist/$archive"
 
-# Supply only a software GL driver in the disposable test directory.
-# The media library comes from the downloaded ZIP.
+# Only ffmpeg.exe is needed to generate the HEVC + ASS probe fixture.
+# GPUI and the packaged libmpv-2.dll composite directly over Windows D3D11 (WARP on headless CI).
 pwsh -NoProfile -File tests/media/windows.ps1 -SkipPlayer
-cp target/debug/{opengl32,libgallium_wgl}.dll "$player/"
-export PATH="$PWD/target/debug:$PATH" GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
+export PATH="$PWD/target/debug:$PATH"
 bash tests/media/make.sh target/probe.mkv "C:/Windows/Fonts/arial.ttf"
 timeout 90 "$player/suyori-desktop.exe" --probe-compositor target/probe.mkv > target/proof.json
 python packaging/verify.py windows "$player" target/proof.json

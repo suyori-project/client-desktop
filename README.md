@@ -14,15 +14,15 @@ gh attestation verify suyori-desktop-linux-x86_64.AppImage -R suyori-project/cli
 
 For a complete download, also check `sha256sum --check SHA256SUMS`. The build signature covers the package and checksum files. Windows may still display an unknown publisher prompt because the EXE does not carry an Authenticode certificate.
 
-- **Linux Wayland** requires a recent x86-64 Linux desktop, OpenGL, ALSA, Fontconfig, GnuTLS and the C++ runtime. Make the AppImage executable with `chmod +x suyori-desktop-linux-x86_64.AppImage` and run it. Add `--appimage-extract-and-run` if FUSE is unavailable.
-- **Windows** requires 64-bit Windows and a working OpenGL driver. Extract the ZIP and open `Suyori/suyori-desktop.exe`. Keep `libmpv-2.dll` beside the executable.
+- **Linux Wayland** requires a recent x86-64 Linux desktop, Vulkan, EGL, ALSA, Fontconfig, GnuTLS and the C++ runtime. Make the AppImage executable with `chmod +x suyori-desktop-linux-x86_64.AppImage` and run it. Add `--appimage-extract-and-run` if FUSE is unavailable.
+- **Windows** requires 64-bit Windows with Direct3D 11 support. Extract the ZIP and open `Suyori/suyori-desktop.exe`. Keep `libmpv-2.dll` beside the executable.
 - **Nix** users on x86-64 Linux can run `nix run github:suyori-project/client-desktop`. The flake resolves the media libraries from its locked Nixpkgs input.
 
 Use `--version` to check the application version and platform without opening a window. See [packaging](packaging/README.md) for build instructions, binary checks and the scope of the signature.
 
 ## Run from source
 
-Use a stable Rust toolchain and an OpenGL-capable desktop. On Linux, install the Wayland and EGL runtime libraries and libmpv 2 (mpv 0.37 or later). On Windows, place a trusted 64-bit `libmpv-2.dll` or `mpv-2.dll` beside the executable. The player requires a build with libass and OpenGL support.
+Use a stable Rust toolchain and a Vulkan/Wayland (Linux) or Direct3D 11 (Windows) desktop. On Linux, install the Wayland, Vulkan, EGL, and font development libraries plus `libmpv` 2 (mpv 0.37 or later). On Windows, place a trusted 64-bit `libmpv-2.dll` or `mpv-2.dll` built with `libass` and `d3d11` support (mpv 0.42 or later) beside the executable.
 
 ```sh
 cargo build --locked
@@ -37,22 +37,22 @@ You can also enter the HTTPS address when the window opens. Check the identity p
 - `--queue-file PATH` keeps pending playback progress across restarts. Use a separate file for each account and server. The file contains viewing history, so keep it in a private directory.
 - `--capabilities` prints the client profile used to request playback. It does not open a window or test the runtime.
 
-During playback, press Space to pause or resume, use the arrow keys to seek ten seconds, and press C to toggle subtitles. F toggles full screen. Escape leaves full screen or returns to the title.
+During playback, press Space or K to pause or resume, use the arrow keys to seek ten seconds, and press C to toggle subtitles. F toggles full screen, V opens stream versions, S toggles audio/subtitle tracks, and I toggles Stats for Nerds. Escape leaves full screen or returns to the title.
 
 ## Verify playback
 
-The player renders libmpv into an OpenGL texture in the same scene as the controls. The fixture check reads that window's composited pixels, compares a paused frame with styled subtitles visible and hidden, then seeks, resumes and stops. It requires a real Wayland or Windows window, a working GL context, and HEVC Main 10 decoding.
+The player composites `libmpv` frames directly inside GPUI's GPU scene graph with zero child windows and zero per-frame CPU pixel readbacks (Wayland DMA-BUF / Vulkan opaque-FD on Linux, shared `ID3D11Device` on Windows). The fixture check reads the composited window pixels, verifies alpha-blended overlays, live resize, styled ASS subtitles visible and hidden, seeking, resume, and teardown.
 
-On Linux, install FFmpeg with libx265, fontconfig, DejaVu Sans and Weston. Run the check in a private headless compositor with these commands.
+On Linux, install FFmpeg with libx265, fontconfig, DejaVu Sans, Vulkan, and `labwc`. Run the check in a private headless compositor with these commands.
 
 ```sh
 bash tests/media/make.sh target/probe.mkv
-bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor target/probe.mkv
+SUYORI_WAYLAND_COMPOSITOR=labwc bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor target/probe.mkv
 ```
 
-The [CI workflow](.github/workflows/ci.yml) includes the Windows procedure. Both jobs can use software rendering to measure playback and composition independently of hardware acceleration.
+The [CI workflow](.github/workflows/ci.yml) includes the Windows procedure. Both jobs can use software GPU drivers (`llvmpipe` / WARP) to measure playback and composition independently of hardware acceleration.
 
-For the zero-copy GPUI + `libmpv` composition prototype (Wayland DMA-BUF / Vulkan and Windows D3D11), see [`docs/gpui-prototype.md`](docs/gpui-prototype.md) and [`crates/gpui-prototype`](crates/gpui-prototype).
+For details on the zero-copy GPU interop design, see [`docs/gpui-prototype.md`](docs/gpui-prototype.md).
 
 ## Development
 
