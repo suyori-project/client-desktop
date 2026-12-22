@@ -101,8 +101,9 @@ impl ProbeView {
         match action {
             Ok(ProbeAction::Continue) => {}
             Ok(ProbeAction::ResizeViewport) => {
+                // Resize the GPU video canvas in-place to verify live ring reallocation
+                // without racing async Wayland `xdg_toplevel::configure` window resizes.
                 self.video_size = RESIZED_SIZE;
-                window.resize(size(px(RESIZED_SIZE[0] as f32), px(RESIZED_SIZE[1] as f32)));
                 cx.notify();
             }
             Ok(ProbeAction::Done) => {
