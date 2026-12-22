@@ -343,9 +343,12 @@ impl RootView {
             19.0,
             false,
         )
-        .on_click(cx.listener(|_, _, window, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             cx.stop_propagation();
             window.toggle_fullscreen();
+            this.player_state.wake_hud();
+            this.schedule_hud_autohide_check(cx);
+            cx.notify();
         }))
         .into_any_element();
 

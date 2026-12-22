@@ -6,7 +6,8 @@ use suyori_client_core::session::{PkcePair, SessionTracker};
 use suyori_contracts::connectrpc::client::ClientTransport;
 use suyori_contracts::suyori::api::v1::{
     AuthProviderInfo, BeginDeviceLoginRequest, BeginDeviceLoginResponse, BeginLoginRequest,
-    FinishLoginRequest, ListAuthProvidersRequest, PollDeviceLoginRequest, UserAccount,
+    FinishLoginRequest, ListAuthProvidersRequest, PollDeviceLoginRequest, RefreshSessionRequest,
+    UserAccount,
 };
 
 /// Pending OIDC Authorization Code + PKCE transaction returned by [`DesktopAppController::begin_oidc_login`].
@@ -192,6 +193,53 @@ where
 
         self.apply_authenticated_session(SessionTracker::from_proto(&tokens)?, user.clone())?;
         Ok(DeviceLoginPollOutcome::Authenticated { user })
+    }
+
+    /// Ensure the controller's active [`SessionTracker`] has a non-expired bearer token,
+    /// rotating via `AuthService.RefreshSession` when within its refresh leeway.
+    pub async fn ensure_fresh_session(&mut self) -> Result<(), DesktopError> {
+        let now = time::OffsetDateTime::now_utc();
+        let Some(tracker) = self.session.as_ref() else {
+            return Err(DesktopError::Auth("Sign-in required".to_owned()));
+        };
+        if !tracker.needs_refresh(now) {
+            return Ok(());
+        }
+        let refresh_token = tracker
+            .refresh_token()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| DesktopError::Auth("Session expired; please sign in again.".to_owned()))?
+            .to_owned();
+        let resp = self
+            .client
+            .auth()
+            .refresh_session(RefreshSessionRequest {
+                refresh_token,
+                ..Default::default()
+            })
+            .await
+            .map_err(|err| DesktopError::Rpc {
+                method: "AuthService.RefreshSession",
+                message: err.to_string(),
+            })?
+            .into_owned();
+        let tokens = resp.tokens.into_option().ok_or_else(|| {
+            DesktopError::Auth("RefreshSession response missing tokens".to_owned())
+        })?;
+        let updated = SessionTracker::from_proto(&tokens)?;
+        let authed = self.client.with_bearer_token(updated.access_token())?;
+        self.client = authed;
+        self.session = Some(updated);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_device_session_for_test(
+        &mut self,
+        tracker: SessionTracker,
+        user: UserAccount,
+    ) -> Result<(), DesktopError> {
+        self.apply_authenticated_session(tracker, user)
     }
 
     fn apply_authenticated_session(

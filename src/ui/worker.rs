@@ -114,20 +114,26 @@ async fn worker_loop(
         }
     }
 
-    if worker.session.expires_at().is_some() {
+    if worker.session.expires_at().is_some() || worker.api.session().is_some() {
         if worker.api.active_playback().is_some() {
             let _ = worker.stop(None).await;
         }
-        let _ = worker.session.logout().await;
+        if worker.session.expires_at().is_some() {
+            let _ = worker.session.logout().await;
+        }
     }
     Ok(())
 }
 
 impl AccountWorker {
     pub(super) async fn refresh(&mut self) -> Result<(), DesktopError> {
-        self.api
-            .refreshed_client(self.session.authenticated().await?);
-        Ok(())
+        if self.session.expires_at().is_some() {
+            self.api
+                .refreshed_client(self.session.authenticated().await?);
+            Ok(())
+        } else {
+            self.api.ensure_fresh_session().await
+        }
     }
 
     async fn finish_auth(
@@ -178,12 +184,7 @@ impl AccountWorker {
             } => match self.api.poll_device_login(plugin_id, device_code).await? {
                 DeviceLoginPollOutcome::Pending => Ok(Some(WorkerReply::DevicePending)),
                 DeviceLoginPollOutcome::Authenticated { .. } => {
-                    self.api.load_profiles().await?;
-                    Ok(Some(WorkerReply::Authenticated {
-                        profiles: self.api.profiles().to_vec(),
-                        trackers: self.api.available_trackers().to_vec(),
-                        active_profile_id: self.api.active_profile_id().map(str::to_owned),
-                    }))
+                    Ok(Some(self.finish_auth(send).await?))
                 }
             },
             WorkerRequest::SelectProfile(id) => {
@@ -304,5 +305,61 @@ impl AccountWorker {
         }
         let _ = self.api.stop_active_or_attempt().await;
         Ok(WorkerReply::QueueCount(self.api.offline_queue().len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use suyori_contracts::buffa::MessageField;
+    use suyori_contracts::buffa_types::google::protobuf::Timestamp;
+    use suyori_contracts::suyori::api::v1::{PollDeviceLoginResponse, SessionTokens, UserAccount};
+    use time::OffsetDateTime;
+
+    #[tokio::test]
+    async fn refresh_succeeds_after_device_code_session_without_native_oidc_tokens() {
+        let client = SuyoriClient::connect_https("https://suyori.example.test").expect("client");
+        let mut worker = AccountWorker {
+            session: NativeSession::new(client.clone(), MemoryStore::default()).expect("session"),
+            api: Controller::new("desktop-test", client),
+            progress: Progress::new("https://suyori.example.test".to_owned(), None),
+        };
+        // Unauthenticated worker fails refresh closed.
+        assert!(worker.refresh().await.is_err());
+
+        // Simulate completed device login populating DesktopAppController's SessionTracker.
+        let future_exp = (OffsetDateTime::now_utc() + time::Duration::hours(1)).unix_timestamp();
+        let resp = PollDeviceLoginResponse {
+            pending: false,
+            tokens: MessageField::some(SessionTokens {
+                access_token: "device-access-token".to_owned(),
+                refresh_token: "device-refresh-token".to_owned(),
+                expires_at: MessageField::some(Timestamp {
+                    seconds: future_exp,
+                    nanos: 0,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            user: MessageField::some(UserAccount {
+                user_id: "user-dev-1".to_owned(),
+                display_name: "Device User".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let tracker = suyori_client_core::session::SessionTracker::from_proto(
+            resp.tokens.as_option().expect("tokens"),
+        )
+        .expect("tracker");
+        worker
+            .api
+            .apply_device_session_for_test(tracker, resp.user.into_option().expect("user"))
+            .expect("apply");
+        assert!(worker.session.expires_at().is_none());
+        worker
+            .refresh()
+            .await
+            .expect("device-code session refresh must succeed");
     }
 }

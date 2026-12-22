@@ -317,4 +317,27 @@ impl RootView {
             },
         }
     }
+
+    pub(super) fn schedule_device_poll(
+        &self,
+        plugin_id: String,
+        device_code: String,
+        delay_secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(delay_secs))
+                .await;
+            let _ = this.update(cx, |view, _| {
+                if matches!(view.auth_stage, AuthStage::DeviceCode { .. }) {
+                    view.send(WorkerRequest::PollDeviceLogin {
+                        plugin_id,
+                        device_code,
+                    });
+                }
+            });
+        })
+        .detach();
+    }
 }

@@ -352,15 +352,19 @@ pub(crate) fn render_day_column(
     );
 
     if rows.is_empty() {
-        col.child(
-            div()
-                .pt(px(28.0))
-                .flex()
-                .justify_center()
-                .text_size(px(12.0))
-                .text_color(THEME.text_tertiary)
-                .child("Nothing airing"),
-        )
+        if compact {
+            col
+        } else {
+            col.child(
+                div()
+                    .pt(px(28.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .text_color(THEME.text_tertiary)
+                    .child("Nothing airing"),
+            )
+        }
     } else {
         col.children(rows)
     }

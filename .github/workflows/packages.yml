@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RUSTUP_TOOLCHAIN: "1.100.1"
   PYTHONDONTWRITEBYTECODE: "1"
@@ -48,10 +53,10 @@ jobs:
           bash packaging/source.sh "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           sha256sum suyori-desktop-source.tar.gz > SHA256SUMS-source
-      - name: Cache audited native media libraries on non-tag builds
+      - name: Restore cached audited native media libraries on non-tag builds
         id: native-media-cache
         if: github.ref_type != 'tag'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ runner.temp }}/native/linux/runtime
@@ -66,6 +71,14 @@ jobs:
             exit 1
           }
           grep '^Audited ' "$RUNNER_TEMP/build.log"
+      - name: Save audited native media libraries to cache
+        if: github.ref_type != 'tag' && steps.native-media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/native/linux/runtime
+            ${{ runner.temp }}/native/windows/runtime
+          key: native-media-v1-${{ hashFiles('packaging/sources.lock', 'packaging/Containerfile', 'packaging/media.sh', 'packaging/build-media.sh', 'packaging/audit.py') }}
       - name: Verify cached media libraries and audit receipts
         if: steps.native-media-cache.outputs.cache-hit == 'true'
         working-directory: ${{ runner.temp }}/release/source

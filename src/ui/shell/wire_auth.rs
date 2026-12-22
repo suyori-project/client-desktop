@@ -2,8 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
-
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 
 use super::auth_view::{
@@ -60,6 +58,11 @@ impl RootView {
             .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.blur_all_fields();
+                if matches!(this.auth_stage, AuthStage::AwaitingBrowser { .. })
+                    && let Some(old) = this.worker.take()
+                {
+                    old.close();
+                }
                 this.auth_stage = AuthStage::ServerAddress;
                 this.auth_busy = false;
                 this.auth_error = None;
@@ -371,28 +374,5 @@ impl RootView {
         self.route = Route::Auth;
         self.server_field.focused = true;
         cx.notify();
-    }
-
-    pub(super) fn schedule_device_poll(
-        &self,
-        plugin_id: String,
-        device_code: String,
-        delay_secs: u64,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(delay_secs))
-                .await;
-            let _ = this.update(cx, |view, _| {
-                if matches!(view.auth_stage, AuthStage::DeviceCode { .. }) {
-                    view.send(WorkerRequest::PollDeviceLogin {
-                        plugin_id,
-                        device_code,
-                    });
-                }
-            });
-        })
-        .detach();
     }
 }

@@ -98,7 +98,7 @@ impl CaptureDriver {
             view.detail.open_popover = None;
             view.player_state.stats_open = false;
             view.player_state.open_popover = None;
-            view.player_state.hud_visible = true;
+            view.player_state.wake_hud();
             view.auth_busy = false;
 
             if spec.name.starts_with("01-sign-in") {
@@ -130,21 +130,21 @@ impl CaptureDriver {
                 view.selector.open = true;
             } else if spec.name.starts_with("07b-player-settings") {
                 view.route = Route::Player;
-                view.player_state.hud_visible = true;
+                view.player_state.wake_hud();
                 view.player_state.open_popover = Some(PlayerPopover::Settings);
             } else if spec.name.starts_with("07c-player-tracks") {
                 view.route = Route::Player;
-                view.player_state.hud_visible = true;
+                view.player_state.wake_hud();
                 view.player_state.open_popover = Some(PlayerPopover::Tracks);
             } else if spec.name.starts_with("07-player-hud-visible") {
                 view.route = Route::Player;
-                view.player_state.hud_visible = true;
+                view.player_state.wake_hud();
             } else if spec.name.starts_with("08-player-hud-hidden") {
                 view.route = Route::Player;
                 view.player_state.hud_visible = false;
             } else if spec.name.starts_with("09-player-stats") {
                 view.route = Route::Player;
-                view.player_state.hud_visible = true;
+                view.player_state.wake_hud();
                 view.player_state.stats_open = true;
             }
 
@@ -193,7 +193,11 @@ impl CaptureDriver {
             return;
         }
         if spec.needs_video {
+            let keep_hud_awake = !spec.name.starts_with("08-player-hud-hidden");
             let ready = self.root.update(cx, |v, _| {
+                if keep_hud_awake {
+                    v.player_state.wake_hud();
+                }
                 let mut vp = v.video_player.borrow_mut();
                 let _ = vp.poll();
                 vp.state.frames >= 4 && vp.state.position.unwrap_or(0.0) >= 0.3
