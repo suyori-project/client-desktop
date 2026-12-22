@@ -318,7 +318,13 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_succeeds_after_device_code_session_without_native_oidc_tokens() {
-        let client = SuyoriClient::connect_https("https://suyori.example.test").expect("client");
+        use suyori_contracts::connectrpc::{Protocol, client::ClientConfig};
+
+        let uri = "https://suyori.example.test".parse().expect("uri");
+        let client = SuyoriClient::new(
+            HttpClient::plaintext(),
+            ClientConfig::new(uri).with_protocol(Protocol::Connect),
+        );
         let mut worker = AccountWorker {
             session: NativeSession::new(client.clone(), MemoryStore::default()).expect("session"),
             api: Controller::new("desktop-test", client),
