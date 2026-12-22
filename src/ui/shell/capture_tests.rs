@@ -21,6 +21,8 @@ use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::ui::Settings;
 use crate::ui::icons::SuyoriAssets;
+use crate::ui::player::popovers::PlayerPopover;
+use crate::ui::views::detail::title_details::DetailPopover;
 use crate::video::{ProbeRendererMetrics, ProbeWaylandRendererFactory, VideoSource};
 
 #[derive(Clone, Copy)]
@@ -31,115 +33,40 @@ struct ShotSpec {
     needs_video: bool,
 }
 
+const fn shot(name: &'static str, width: f32, height: f32, needs_video: bool) -> ShotSpec {
+    ShotSpec {
+        name,
+        width,
+        height,
+        needs_video,
+    }
+}
+
 const SHOTS: &[ShotSpec] = &[
-    ShotSpec {
-        name: "01-sign-in-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "02-home-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "03-calendar-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "04-library-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "05-title-details-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "06-stream-selector-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "07-player-hud-visible-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: true,
-    },
-    ShotSpec {
-        name: "08-player-hud-hidden-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: true,
-    },
-    ShotSpec {
-        name: "09-player-stats-1440x900",
-        width: 1440.0,
-        height: 900.0,
-        needs_video: true,
-    },
-    ShotSpec {
-        name: "01-sign-in-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "02-home-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "03-calendar-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "04-library-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "05-title-details-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "06-stream-selector-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: false,
-    },
-    ShotSpec {
-        name: "07-player-hud-visible-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: true,
-    },
-    ShotSpec {
-        name: "08-player-hud-hidden-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: true,
-    },
-    ShotSpec {
-        name: "09-player-stats-2560x1080",
-        width: 2560.0,
-        height: 1080.0,
-        needs_video: true,
-    },
+    shot("01-sign-in-1440x900", 1440.0, 900.0, false),
+    shot("02-home-1440x900", 1440.0, 900.0, false),
+    shot("02b-discover-1440x900", 1440.0, 900.0, false),
+    shot("03-calendar-1440x900", 1440.0, 900.0, false),
+    shot("04-library-1440x900", 1440.0, 900.0, false),
+    shot("04b-library-conflicts-1440x900", 1440.0, 900.0, false),
+    shot("05-title-details-1440x900", 1440.0, 900.0, false),
+    shot("05b-title-details-popover-1440x900", 1440.0, 900.0, false),
+    shot("06-stream-selector-1440x900", 1440.0, 900.0, false),
+    shot("07-player-hud-visible-1440x900", 1440.0, 900.0, true),
+    shot("07b-player-settings-1440x900", 1440.0, 900.0, true),
+    shot("07c-player-tracks-1440x900", 1440.0, 900.0, true),
+    shot("08-player-hud-hidden-1440x900", 1440.0, 900.0, true),
+    shot("09-player-stats-1440x900", 1440.0, 900.0, true),
+    shot("01-sign-in-2560x1080", 2560.0, 1080.0, false),
+    shot("02-home-2560x1080", 2560.0, 1080.0, false),
+    shot("02b-discover-2560x1080", 2560.0, 1080.0, false),
+    shot("03-calendar-2560x1080", 2560.0, 1080.0, false),
+    shot("04-library-2560x1080", 2560.0, 1080.0, false),
+    shot("05-title-details-2560x1080", 2560.0, 1080.0, false),
+    shot("06-stream-selector-2560x1080", 2560.0, 1080.0, false),
+    shot("07-player-hud-visible-2560x1080", 2560.0, 1080.0, true),
+    shot("08-player-hud-hidden-2560x1080", 2560.0, 1080.0, true),
+    shot("09-player-stats-2560x1080", 2560.0, 1080.0, true),
 ];
 
 struct CaptureDriver {
@@ -148,6 +75,7 @@ struct CaptureDriver {
     probe_mkv: PathBuf,
     shot_idx: usize,
     settle_frames: usize,
+    matched_frames: usize,
     video_loaded: bool,
     done: bool,
     error: Rc<RefCell<Option<String>>>,
@@ -165,32 +93,49 @@ impl CaptureDriver {
             view.selector.open = false;
             view.settings_open = false;
             view.library.conflicts_drawer_open = false;
+            view.detail.open_popover = None;
             view.player_state.stats_open = false;
             view.player_state.open_popover = None;
             view.player_state.hud_visible = true;
+            view.auth_busy = false;
 
             if spec.name.starts_with("01-sign-in") {
                 view.route = Route::Auth;
+            } else if spec.name.starts_with("02b-discover") {
+                view.route = Route::Browse(NavDestination::Discover);
             } else if spec.name.starts_with("02-home") {
                 view.route = Route::Browse(NavDestination::Home);
             } else if spec.name.starts_with("03-calendar") {
                 view.route = Route::Browse(NavDestination::Calendar);
-            } else if spec.name.starts_with("04-library") {
+            } else if spec.name.starts_with("04b-library-conflicts") {
                 view.route = Route::Browse(NavDestination::Library);
                 view.library.conflicts_drawer_open = true;
+            } else if spec.name.starts_with("04-library") {
+                view.route = Route::Browse(NavDestination::Library);
+            } else if spec.name.starts_with("05b-title-details-popover") {
+                view.route = Route::TitleDetails("m-1".to_owned());
+                view.detail.draft_progress = 5;
+                view.notes_field.value = "Crisp sound design and pacing.".to_owned();
+                view.detail.open_popover = Some(DetailPopover::EditNotes);
             } else if spec.name.starts_with("05-title-details") {
                 view.route = Route::TitleDetails("m-1".to_owned());
             } else if spec.name.starts_with("06-stream-selector") {
                 view.route = Route::TitleDetails("m-1".to_owned());
                 view.selector.open = true;
+            } else if spec.name.starts_with("07b-player-settings") {
+                view.route = Route::Player;
+                view.player_state.hud_visible = true;
+                view.player_state.open_popover = Some(PlayerPopover::Settings);
+            } else if spec.name.starts_with("07c-player-tracks") {
+                view.route = Route::Player;
+                view.player_state.hud_visible = true;
+                view.player_state.open_popover = Some(PlayerPopover::Tracks);
             } else if spec.name.starts_with("07-player-hud-visible") {
                 view.route = Route::Player;
                 view.player_state.hud_visible = true;
-                view.player_state.stats_open = false;
             } else if spec.name.starts_with("08-player-hud-hidden") {
                 view.route = Route::Player;
                 view.player_state.hud_visible = false;
-                view.player_state.stats_open = false;
             } else if spec.name.starts_with("09-player-stats") {
                 view.route = Route::Player;
                 view.player_state.hud_visible = true;
@@ -227,8 +172,17 @@ impl CaptureDriver {
         let win_sz = window.bounds().size;
         let size_matches = (f32::from(win_sz.width) - spec.width).abs() < 2.0
             && (f32::from(win_sz.height) - spec.height).abs() < 2.0;
-        if !size_matches && self.settle_frames < 40 {
+        if !size_matches && self.settle_frames < 120 {
+            if self.settle_frames.is_multiple_of(10) {
+                window.resize(size(px(spec.width), px(spec.height)));
+            }
+            self.matched_frames = 0;
             self.settle_frames += 1;
+            cx.notify();
+            return;
+        }
+        if self.matched_frames < 3 {
+            self.matched_frames += 1;
             cx.notify();
             return;
         }
@@ -277,6 +231,7 @@ impl CaptureDriver {
 
         self.shot_idx += 1;
         self.settle_frames = 0;
+        self.matched_frames = 0;
         cx.notify();
     }
 }
@@ -344,6 +299,7 @@ fn capture_gpui_screenshots() {
                     probe_mkv,
                     shot_idx: 0,
                     settle_frames: 0,
+                    matched_frames: 0,
                     video_loaded: false,
                     done: false,
                     error: err_slot,

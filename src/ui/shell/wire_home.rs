@@ -171,6 +171,7 @@ impl RootView {
                         let play_m = media.clone();
                         let play_btn = continue_play_circle(format!("cw-play-{s_idx}-{i}"))
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.launch_playback_intent(&play_m, None, false, cx);
                             }))
                             .into_any_element();

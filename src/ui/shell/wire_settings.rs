@@ -291,6 +291,10 @@ impl RootView {
             sign_out_btn,
         );
         modal_backdrop_overlay("settings-modal-backdrop", modal.into_any_element())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings_open = false;
+                cx.notify();
+            }))
             .into_any_element()
     }
 }

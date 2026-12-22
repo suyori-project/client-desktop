@@ -37,7 +37,7 @@ pub(crate) fn render_settings_modal(
     close_btn: AnyElement,
     body: AnyElement,
     sign_out_btn: AnyElement,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let _ = active_tab;
     let content = div()
         .w_full()

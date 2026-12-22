@@ -2,9 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{
-    AnyElement, Context, MouseButton, MouseMoveEvent, Window, div, gpu_canvas, prelude::*, px,
-};
+use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, gpu_canvas, prelude::*, px};
 use suyori_contracts::suyori::api::v1::PlaybackFailureReason;
 
 use super::root_view::RootView;
@@ -36,11 +34,9 @@ impl RootView {
         match hotkey {
             PlayerHotkey::TogglePause => {
                 let _ = self.video_player.borrow().toggle_pause();
-                self.schedule_hud_autohide_check(cx);
             }
             PlayerHotkey::SeekDelta(delta) => {
                 let _ = self.video_player.borrow().seek_relative(f64::from(delta));
-                self.schedule_hud_autohide_check(cx);
             }
             PlayerHotkey::VolumeDelta(delta) => {
                 let vp = self.video_player.borrow();
@@ -81,6 +77,7 @@ impl RootView {
                 }
             }
         }
+        self.schedule_hud_autohide_check(cx);
         cx.notify();
     }
 
@@ -153,6 +150,29 @@ impl RootView {
         })
         .size_full();
 
+        // Dedicated sibling video click layer behind HUD controls so clicks on HUD buttons,
+        // timeline, or popovers never bubble into toggle-pause or dismiss popovers prematurely.
+        let video_click_layer = div()
+            .id("player-video-click-layer")
+            .absolute()
+            .inset_0()
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.selector.open {
+                    return;
+                }
+                if this.player_state.open_popover.is_some() {
+                    this.player_state.open_popover = None;
+                    this.player_state.wake_hud();
+                    this.schedule_hud_autohide_check(cx);
+                    cx.notify();
+                    return;
+                }
+                let _ = this.video_player.borrow().toggle_pause();
+                this.player_state.wake_hud();
+                this.schedule_hud_autohide_check(cx);
+                cx.notify();
+            }));
+
         let mut stage = div()
             .id("cinema-player-stage")
             .flex_1()
@@ -167,24 +187,8 @@ impl RootView {
                     cx.notify();
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.selector.open {
-                        return;
-                    }
-                    if this.player_state.open_popover.is_some() {
-                        this.player_state.open_popover = None;
-                        cx.notify();
-                        return;
-                    }
-                    let _ = this.video_player.borrow().toggle_pause();
-                    this.player_state.wake_hud();
-                    this.schedule_hud_autohide_check(cx);
-                    cx.notify();
-                }),
-            )
-            .child(video_layer);
+            .child(video_layer)
+            .child(video_click_layer);
 
         // Layer 1 & 2 & 4: Auto-hiding top + bottom HUD bars.
         if hud_visible {
@@ -194,7 +198,8 @@ impl RootView {
         }
 
         // Layer 3: Contextual overlays (Skip Intro/Outro pill, Up Next card, Buffering).
-        if let Some(skip) = self.player_state.active_skip(position)
+        if self.player_state.open_popover.is_none()
+            && let Some(skip) = self.player_state.active_skip(position)
             && !self.player_state.should_show_up_next(position, duration)
         {
             let target_end = skip.end_seconds;
@@ -207,7 +212,8 @@ impl RootView {
             ));
         }
 
-        if self.player_state.should_show_up_next(position, duration)
+        if self.player_state.open_popover.is_none()
+            && self.player_state.should_show_up_next(position, duration)
             && let Some(next) = self.player_state.next_episode.clone()
         {
             let next_play = next.clone();

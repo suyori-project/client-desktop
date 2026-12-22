@@ -31,7 +31,9 @@ pub(crate) fn render_hero_spotlight(
     let max_meta_w = if is_ultrawide { 640.0 } else { 560.0 };
 
     let title = pick_title(&media.metadata.titles);
-    let synopsis = pick_synopsis(&media.metadata.synopses).unwrap_or_default();
+    let synopsis = pick_synopsis(&media.metadata.synopses)
+        .map(|s| truncate_synopsis(&s, 220))
+        .unwrap_or_default();
     let url = backdrop_url(media);
     let domain = media.r#ref.domain.as_known();
 
@@ -99,7 +101,7 @@ pub(crate) fn render_hero_spotlight(
                 .when(!synopsis.is_empty(), |d| {
                     d.child(
                         div()
-                            .max_h(px(44.0))
+                            .max_h(px(64.0))
                             .overflow_hidden()
                             .text_size(px(14.0))
                             .line_height(px(21.0))
@@ -183,4 +185,33 @@ pub(crate) fn hero_play_label(media: &CanonicalMedia) -> String {
         }
     }
     "Play".to_owned()
+}
+
+/// Truncate synopsis cleanly at a word boundary with an explicit ellipsis when exceeding `max_chars`.
+pub(crate) fn truncate_synopsis(text: &str, max_chars: usize) -> String {
+    let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.chars().count() <= max_chars {
+        return cleaned;
+    }
+    let slice: String = cleaned.chars().take(max_chars).collect();
+    let cut = slice
+        .rfind(' ')
+        .filter(|&i| i > max_chars / 2)
+        .unwrap_or(slice.len());
+    format!("{}…", slice[..cut].trim_end_matches([' ', ',', ';', ':']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_synopsis;
+
+    #[test]
+    fn truncate_synopsis_adds_clean_word_boundary_ellipsis() {
+        assert_eq!(truncate_synopsis("Short synopsis.", 40), "Short synopsis.");
+        let long = "An elven mage and her companions embark on a quiet journey across northern kingdoms after defeating the demon king.";
+        let out = truncate_synopsis(long, 50);
+        assert!(out.ends_with('…'));
+        assert!(out.chars().count() <= 51);
+        assert!(!out.contains("kin…"));
+    }
 }

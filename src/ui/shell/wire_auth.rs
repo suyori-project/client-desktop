@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Duration;
+
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 
 use super::auth_view::{
@@ -12,6 +14,7 @@ use super::root_view::{RootView, Route};
 use crate::ui::components::action_pill::{primary_pill, secondary_pill};
 use crate::ui::icons::{IconName, icon};
 use crate::ui::theme::{RADIUS_FULL, RADIUS_LG, RADIUS_MD, THEME, shadow_popover};
+use crate::ui::views::library_view::LibraryState;
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
@@ -330,5 +333,45 @@ impl RootView {
             avatar_wrap.into_any_element(),
         )
         .into_any_element()
+    }
+
+    pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        if let Some(conn) = self.worker.take() {
+            conn.close();
+        }
+        self.profiles.clear();
+        self.available_trackers.clear();
+        self.active_profile_id = None;
+        self.shelves_by_placement.clear();
+        self.library = LibraryState::default();
+        self.settings_open = false;
+        self.avatar_popover_open = false;
+        self.auth_stage = AuthStage::ServerAddress;
+        self.route = Route::Auth;
+        self.server_field.focused = true;
+        cx.notify();
+    }
+
+    pub(super) fn schedule_device_poll(
+        &self,
+        plugin_id: String,
+        device_code: String,
+        delay_secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(delay_secs))
+                .await;
+            let _ = this.update(cx, |view, _| {
+                if matches!(view.auth_stage, AuthStage::DeviceCode { .. }) {
+                    view.send(WorkerRequest::PollDeviceLogin {
+                        plugin_id,
+                        device_code,
+                    });
+                }
+            });
+        })
+        .detach();
     }
 }

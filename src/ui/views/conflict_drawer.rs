@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::SyncConflict;
 
 use crate::ui::format::conflict_field_label;
@@ -39,8 +39,12 @@ pub(crate) fn conflict_count_pill(count: usize) -> gpui::Stateful<Div> {
 }
 
 /// Slide-over `440px` Conflict Resolution Drawer rendered when opened.
-pub(crate) fn render_conflict_drawer(close_btn: AnyElement, rows: Vec<AnyElement>) -> Div {
+pub(crate) fn render_conflict_drawer(
+    close_btn: AnyElement,
+    rows: Vec<AnyElement>,
+) -> gpui::Stateful<Div> {
     div()
+        .id("conflict-drawer-panel")
         .w(px(440.0))
         .h_full()
         .bg(THEME.surface_elevated)
@@ -49,6 +53,8 @@ pub(crate) fn render_conflict_drawer(close_btn: AnyElement, rows: Vec<AnyElement
         .shadow(shadow_modal())
         .flex()
         .flex_col()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .px(px(20.0))

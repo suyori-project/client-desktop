@@ -23,6 +23,16 @@ use crate::ui::views::settings_modal::SettingsTab;
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
+    pub(crate) fn load_library(&mut self) {
+        self.library.loading = true;
+        self.library.error = None;
+        self.send(WorkerRequest::ListLibrary {
+            domain: None,
+            statuses: Vec::new(),
+        });
+        self.send(WorkerRequest::ListConflicts);
+    }
+
     pub(super) fn render_library_screen(
         &mut self,
         is_ultrawide: bool,
@@ -276,6 +286,10 @@ impl RootView {
             .bg(THEME.modal_backdrop)
             .flex()
             .justify_end()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.library.conflicts_drawer_open = false;
+                cx.notify();
+            }))
             .child(render_conflict_drawer(close_btn, rows))
             .into_any_element()
     }

@@ -300,7 +300,15 @@ pub(crate) fn render_title_details(
     let mut root = div().w_full().flex().flex_col().child(hero_band);
 
     if let Some(banner) = conflict_banner {
-        root = root.child(div().px(px(pad_x)).pt(px(12.0)).child(banner));
+        root = root.child(
+            div()
+                .w_full()
+                .px(px(pad_x))
+                .pt(px(12.0))
+                .flex()
+                .items_start()
+                .child(banner),
+        );
     }
 
     if let Some(ep_sec) = episodes_section {

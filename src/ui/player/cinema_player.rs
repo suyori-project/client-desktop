@@ -282,4 +282,20 @@ mod tests {
             Some(PlayerHotkey::ToggleSubtitles)
         );
     }
+
+    #[test]
+    fn hud_autohide_holds_during_timeline_hover_and_resumes_after_exit() {
+        let mut st = CinemaPlayerState {
+            last_activity: Instant::now() - Duration::from_millis(PLAYER_HUD_AUTO_HIDE_MS + 500),
+            hover_timeline_seconds: Some(42.0),
+            ..Default::default()
+        };
+        assert!(!st.update_auto_hide(false, false));
+        assert!(st.hud_visible);
+
+        // Clearing hover allows auto-hide to complete cleanly.
+        st.hover_timeline_seconds = None;
+        assert!(st.update_auto_hide(false, false));
+        assert!(!st.hud_visible);
+    }
 }

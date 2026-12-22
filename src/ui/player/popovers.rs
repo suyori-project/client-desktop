@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, Stateful, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, Stateful, div, prelude::*, px, rgba};
 use suyori_contracts::suyori::api::v1::WatchTogetherRoom;
 
 pub(crate) use super::stats_overlay::{render_stats_for_nerds, stats_close_btn};
@@ -47,6 +47,7 @@ pub(crate) fn render_settings_popover(
         .absolute()
         .right(px(24.0))
         .bottom(px(88.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(292.0))
         .p(px(14.0))
         .rounded(RADIUS_LG)
@@ -168,6 +169,7 @@ pub(crate) fn render_tracks_popover(
         .absolute()
         .right(px(68.0))
         .bottom(px(88.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(300.0))
         .max_h(px(360.0))
         .p(px(14.0))
@@ -300,6 +302,7 @@ pub(crate) fn render_watch_together_popover(
         .absolute()
         .right(px(112.0))
         .bottom(px(88.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(292.0))
         .p(px(14.0))
         .rounded(RADIUS_LG)

@@ -135,6 +135,11 @@ fn sample_media(
             )],
             release_year: Some(year),
             total_episodes: eps,
+            runtime_seconds: Some(if domain == MediaDomain::Movie {
+                7320
+            } else {
+                1440
+            }),
             community_score: Some(score),
             anime_format: if domain == MediaDomain::Anime {
                 EnumValue::from(AnimeFormat::Tv)
@@ -388,5 +393,7 @@ pub(super) fn populate_demo_state(view: &mut RootView) {
         ..Default::default()
     });
 
+    view.search_results = all_media.clone();
+    view.discover_filters.genre = Some("Sci-Fi".to_owned());
     populate_playback_fixtures(view);
 }

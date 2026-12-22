@@ -9,6 +9,7 @@ use super::root_view::{RootView, Route};
 use crate::ui::components::action_pill::{
     error_banner, filter_chip, icon_button, primary_pill, secondary_pill, skeleton_box,
 };
+use crate::ui::format::pick_synopsis;
 use crate::ui::icons::IconName;
 use crate::ui::theme::{RADIUS_LG, RADIUS_MD, THEME, shadow_popover};
 use crate::ui::views::detail::episode_grid::{
@@ -139,7 +140,9 @@ impl RootView {
         }))
         .into_any_element();
 
-        let synopsis_toggle = Some(
+        let show_syn_toggle = pick_synopsis(&media.metadata.synopses)
+            .is_some_and(|s| s.chars().count() > 190 || s.contains('\n'));
+        let synopsis_toggle = show_syn_toggle.then(|| {
             div()
                 .id("detail-synopsis-toggle")
                 .text_size(px(12.0))
@@ -155,8 +158,8 @@ impl RootView {
                     this.detail.synopsis_expanded = !this.detail.synopsis_expanded;
                     cx.notify();
                 }))
-                .into_any_element(),
-        );
+                .into_any_element()
+        });
 
         let active_popover = self.render_detail_popover(&media, cx);
 
@@ -366,7 +369,8 @@ impl RootView {
             .enumerate()
             .map(|(i, rel)| {
                 let target_id = rel.target.canonical_id.clone();
-                relation_card(i, rel)
+                let poster = self.lookup_poster_url(&target_id);
+                relation_card(i, rel, poster.as_deref(), &self.image_cache)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_title_details(target_id.clone(), cx);
                     }))

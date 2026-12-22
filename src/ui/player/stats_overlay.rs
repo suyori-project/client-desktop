@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, Stateful, div, prelude::*, px};
 use suyori_contracts::suyori::common::v1::FallbackTrace;
 
 use crate::ui::components::action_pill::icon_button;
@@ -59,11 +59,20 @@ pub(crate) fn render_stats_for_nerds(
         div()
             .w_full()
             .flex()
+            .items_center()
             .justify_between()
-            .gap(px(10.0))
-            .child(div().text_color(THEME.text_tertiary).child(k))
+            .gap(px(16.0))
             .child(
                 div()
+                    .flex_shrink_0()
+                    .text_color(THEME.text_tertiary)
+                    .child(k),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_right()
                     .text_color(THEME.text_primary)
                     .overflow_hidden()
                     .text_ellipsis()
@@ -77,6 +86,7 @@ pub(crate) fn render_stats_for_nerds(
         .absolute()
         .top(px(80.0))
         .left(px(24.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(368.0))
         .max_h(px(460.0))
         .p(px(14.0))

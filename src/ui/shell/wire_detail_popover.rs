@@ -9,7 +9,7 @@ use super::root_view::RootView;
 use crate::app::LibraryEditInput;
 use crate::ui::components::action_pill::filter_chip;
 use crate::ui::components::text_input::text_field_box;
-use crate::ui::format::{watch_status_color, watch_status_label};
+use crate::ui::format::{poster_url, watch_status_color, watch_status_label};
 use crate::ui::theme::{RADIUS_FULL, THEME, tabular_nums};
 use crate::ui::views::detail::title_details::{DetailPopover, detail_popover_card};
 use crate::ui::worker::WorkerRequest;
@@ -202,5 +202,28 @@ impl RootView {
             }
         };
         Some(detail_popover_card(inner).into_any_element())
+    }
+
+    /// Resolve a cached poster URL for a related media item from known shelves/library/search.
+    pub(super) fn lookup_poster_url(&self, canonical_id: &str) -> Option<String> {
+        self.library
+            .items
+            .iter()
+            .find(|it| it.media.r#ref.canonical_id == canonical_id)
+            .and_then(|it| poster_url(&it.media))
+            .or_else(|| {
+                self.shelves_by_placement
+                    .values()
+                    .flatten()
+                    .flat_map(|s| s.items.iter())
+                    .find(|m| m.r#ref.canonical_id == canonical_id)
+                    .and_then(poster_url)
+            })
+            .or_else(|| {
+                self.search_results
+                    .iter()
+                    .find(|m| m.r#ref.canonical_id == canonical_id)
+                    .and_then(poster_url)
+            })
     }
 }

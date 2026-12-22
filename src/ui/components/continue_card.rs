@@ -5,7 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, Div, FontWeight, MouseButton, SharedString, Stateful, div, prelude::*, px, rgba,
+};
 use suyori_contracts::suyori::api::v1::CanonicalMedia;
 
 use super::action_pill::artwork_image;
@@ -33,25 +35,23 @@ pub(crate) fn continue_watching_card(
     let progress_ep = entry.map(|e| e.progress_count).unwrap_or(0);
     let total_eps = media.metadata.total_episodes.unwrap_or(0);
     let next_ep = progress_ep.saturating_add(1);
-    let ratio = if total_eps > 0 && progress_ep > 0 {
-        (progress_ep as f32 / total_eps as f32).clamp(0.08, 0.96)
-    } else {
-        0.38
-    };
+    let ratio = (total_eps > 0 && progress_ep > 0)
+        .then(|| (progress_ep as f32 / total_eps as f32).clamp(0.05, 0.98));
 
     let ep_subtitle = if total_eps > 0 {
         format!("Ep {next_ep} of {total_eps}")
-    } else {
+    } else if progress_ep > 0 {
         format!("Episode {next_ep}")
+    } else {
+        "Episode 1".to_owned()
     };
-    let remaining_text = media
+    let runtime_text = media
         .metadata
         .runtime_seconds
         .filter(|&s| s > 0)
-        .map(format_minutes)
-        .unwrap_or_else(|| "24m".to_owned());
+        .map(format_minutes);
 
-    let still = div()
+    let mut still = div()
         .w(px(width_px))
         .h(px(height_px))
         .rounded(RADIUS_MD)
@@ -68,8 +68,9 @@ pub(crate) fn continue_watching_card(
                 .items_center()
                 .justify_center()
                 .child(play_button),
-        )
-        .child(
+        );
+    if let Some(r) = ratio {
+        still = still.child(
             div()
                 .absolute()
                 .bottom(px(0.0))
@@ -80,10 +81,11 @@ pub(crate) fn continue_watching_card(
                 .child(
                     div()
                         .h_full()
-                        .w(px((width_px * ratio).round()))
+                        .w(px((width_px * r).round()))
                         .bg(THEME.player_card_progress_fill),
                 ),
         );
+    }
 
     div()
         .id(id.into())
@@ -113,14 +115,16 @@ pub(crate) fn continue_watching_card(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(THEME.text_secondary)
-                        .text_size(px(12.0))
-                        .font_features(tabular_nums())
-                        .child(remaining_text),
-                ),
+                .when_some(runtime_text, |d, rt| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(THEME.text_secondary)
+                            .text_size(px(12.0))
+                            .font_features(tabular_nums())
+                            .child(rt),
+                    )
+                }),
         )
         .child(
             div()
@@ -142,10 +146,11 @@ pub(crate) fn continue_play_circle(id: impl Into<SharedString>) -> Stateful<Div>
         .w(px(42.0))
         .h(px(42.0))
         .rounded(RADIUS_FULL)
-        .bg(rgba(0x0909_0BB8))
+        .bg(rgba(0x0909_0BC8))
         .border_1()
         .border_color(THEME.border_strong)
-        .hover(|s| s.bg(THEME.action_primary_bg))
+        .hover(|s| s.bg(rgba(0x2727_2AF2)).border_color(THEME.brand_accent))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .items_center()
         .justify_center()

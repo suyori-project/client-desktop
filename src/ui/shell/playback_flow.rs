@@ -10,7 +10,6 @@ use suyori_contracts::suyori::api::v1::{
 };
 use suyori_contracts::suyori::plugin::v1::EpisodeMetadata;
 
-use super::auth_view::AuthStage;
 use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::app::ActivePlaybackSession;
@@ -18,7 +17,6 @@ use crate::ui::components::text_input::TextKeyAction;
 use crate::ui::format::{backdrop_url, episode_code, pick_title};
 use crate::ui::player::cinema_player::{NextEpisodeInfo, map_player_hotkey};
 use crate::ui::player::stream_selector::StreamSelectorState;
-use crate::ui::views::library_view::LibraryState;
 use crate::ui::worker::WorkerRequest;
 use crate::video::VideoSource;
 
@@ -57,6 +55,12 @@ impl RootView {
 
         let always_choose =
             force_choose || self.current_stream_mode() == StreamSelectionMode::AlwaysChoose;
+        let pos_key = ep_id.as_deref().unwrap_or(media_id.as_str());
+        let resume_seconds = self
+            .last_positions
+            .get(pos_key)
+            .copied()
+            .filter(|&s| s > 10.0);
         if always_choose {
             self.selector = StreamSelectorState {
                 open: true,
@@ -65,7 +69,7 @@ impl RootView {
                 title,
                 subtitle,
                 backdrop_url: backdrop_url(media),
-                resume_seconds: None,
+                resume_seconds,
                 active_option_id: self
                     .player_state
                     .session
@@ -118,7 +122,18 @@ impl RootView {
             let _ = vp.stop();
             prog
         };
-        if self.player_state.session.take().is_some() {
+        if let Some(sess) = self.player_state.session.take() {
+            if let Some(prog) = sample {
+                let key = sess.canonical_episode_id.unwrap_or(sess.canonical_media_id);
+                if prog.position_seconds > 10.0
+                    && (prog.duration_seconds <= 0.0
+                        || prog.duration_seconds - prog.position_seconds > 15.0)
+                {
+                    self.last_positions.insert(key, prog.position_seconds);
+                } else {
+                    self.last_positions.remove(&key);
+                }
+            }
             self.send(WorkerRequest::StopPlayback(sample));
         }
         self.player_state.open_popover = None;
@@ -130,23 +145,6 @@ impl RootView {
         } else {
             Route::Browse(self.previous_browse)
         };
-        cx.notify();
-    }
-
-    pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
-        if let Some(conn) = self.worker.take() {
-            conn.close();
-        }
-        self.profiles.clear();
-        self.available_trackers.clear();
-        self.active_profile_id = None;
-        self.shelves_by_placement.clear();
-        self.library = LibraryState::default();
-        self.settings_open = false;
-        self.avatar_popover_open = false;
-        self.auth_stage = AuthStage::ServerAddress;
-        self.route = Route::Auth;
-        self.server_field.focused = true;
         cx.notify();
     }
 
@@ -207,29 +205,6 @@ impl RootView {
         .detach();
     }
 
-    pub(super) fn schedule_device_poll(
-        &self,
-        plugin_id: String,
-        device_code: String,
-        delay_secs: u64,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(delay_secs))
-                .await;
-            let _ = this.update(cx, |view, _| {
-                if matches!(view.auth_stage, AuthStage::DeviceCode { .. }) {
-                    view.send(WorkerRequest::PollDeviceLogin {
-                        plugin_id,
-                        device_code,
-                    });
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn poll_video_and_timers(&mut self, cx: &mut Context<Self>) {
         let mut trigger_failover = None;
         let mut progress_to_report = None;
@@ -260,6 +235,16 @@ impl RootView {
             }
         }
         if let Some(prog) = progress_to_report {
+            if let Some(sess) = &self.player_state.session {
+                let key = sess
+                    .canonical_episode_id
+                    .as_deref()
+                    .unwrap_or(sess.canonical_media_id.as_str())
+                    .to_owned();
+                if prog.position_seconds > 10.0 {
+                    self.last_positions.insert(key, prog.position_seconds);
+                }
+            }
             self.send(WorkerRequest::ReportProgress(prog));
         }
         if let Some(resume_pos) = trigger_failover
@@ -361,10 +346,14 @@ impl RootView {
                 self.selector.open = false;
             } else if self.settings_open {
                 self.settings_open = false;
+            } else if self.avatar_popover_open {
+                self.avatar_popover_open = false;
             } else if self.library.conflicts_drawer_open {
                 self.library.conflicts_drawer_open = false;
             } else if self.detail.open_popover.is_some() {
                 self.detail.open_popover = None;
+            } else if self.detail.open_episode_menu.is_some() {
+                self.detail.open_episode_menu = None;
             } else if matches!(self.route, Route::TitleDetails(_)) {
                 self.route = Route::Browse(self.previous_browse);
             }

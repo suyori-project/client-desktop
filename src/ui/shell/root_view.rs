@@ -96,6 +96,7 @@ pub(crate) struct RootView {
     // Stream Selector & Cinema Player
     pub(super) selector: StreamSelectorState,
     pub(super) player_state: CinemaPlayerState,
+    pub(super) last_positions: HashMap<String, f64>,
     pub(super) room_code_field: TextFieldState,
     pub(super) video_player: Rc<RefCell<VideoPlayer>>,
     pub(super) paint_error: Rc<RefCell<Option<DesktopError>>>,
@@ -134,15 +135,21 @@ impl RootView {
         let mut server_field =
             TextFieldState::new(settings.server_url.clone(), "https://suyori.example.com");
         server_field.focused = true;
+        let auto_connect = !settings.server_url.trim().is_empty();
+        let worker = auto_connect.then(|| {
+            WorkerConnection::connect(runtime.handle(), settings.clone(), wake_tx.clone())
+        });
 
         // Event-driven wakeup task for worker replies & decoded artwork (zero idle polling).
         cx.spawn(async move |this, cx| {
             while wake_rx.recv().await.is_ok() {
-                let updated = this.update(cx, |view, cx| {
-                    view.drain_worker_replies(cx);
-                    cx.notify();
-                });
-                if updated.is_err() {
+                if this
+                    .update(cx, |v, cx| {
+                        v.drain_worker_replies(cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -153,11 +160,13 @@ impl RootView {
         if let Some(rx) = mpv_rx {
             cx.spawn(async move |this, cx| {
                 while rx.recv().await.is_ok() {
-                    let updated = this.update(cx, |view, cx| {
-                        view.poll_video_and_timers(cx);
-                        cx.notify();
-                    });
-                    if updated.is_err() {
+                    if this
+                        .update(cx, |v, cx| {
+                            v.poll_video_and_timers(cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -169,13 +178,13 @@ impl RootView {
             settings,
             runtime,
             wake_tx,
-            worker: None,
+            worker,
             image_cache,
             route: Route::Auth,
             previous_browse: NavDestination::Home,
             auth_stage: AuthStage::ServerAddress,
             server_field,
-            auth_busy: false,
+            auth_busy: auto_connect,
             auth_error: None,
             profiles: Vec::new(),
             available_trackers: Vec::new(),
@@ -201,6 +210,7 @@ impl RootView {
             notes_field: TextFieldState::new("", "Personal notes…"),
             selector: StreamSelectorState::default(),
             player_state: CinemaPlayerState::default(),
+            last_positions: HashMap::new(),
             room_code_field: TextFieldState::new("", "Enter room code"),
             video_player: Rc::new(RefCell::new(video_player)),
             paint_error: Rc::new(RefCell::new(None)),
@@ -288,34 +298,12 @@ impl RootView {
         self.send(WorkerRequest::GetMedia(media_id));
         cx.notify();
     }
-
-    pub(crate) fn load_calendar(&mut self) {
-        let (_, _, start, end) = self.calendar.window_bounds();
-        self.calendar.loading = true;
-        self.calendar.error = None;
-        self.send(WorkerRequest::GetAiringSchedule {
-            start,
-            end,
-            domain: self.calendar.domain,
-        });
-    }
-
-    pub(crate) fn load_library(&mut self) {
-        self.library.loading = true;
-        self.library.error = None;
-        self.send(WorkerRequest::ListLibrary {
-            domain: None,
-            statuses: Vec::new(),
-        });
-        self.send(WorkerRequest::ListConflicts);
-    }
 }
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let win_w = f32::from(window.bounds().size.width);
         let is_ultrawide = win_w >= 1920.0;
-        let is_fullscreen = window.is_fullscreen();
 
         let body: AnyElement = match &self.route {
             Route::Auth => self.render_auth_screen(cx),
@@ -365,7 +353,7 @@ impl Render for RootView {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::handle_key_down));
-        if !(self.route == Route::Player && is_fullscreen) {
+        if self.route != Route::Player {
             root = root.child(window_titlebar("Suyori"));
         }
         root = root.child(body);

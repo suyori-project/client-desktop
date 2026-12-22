@@ -7,9 +7,10 @@ use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::CanonicalMediaRelation;
 use suyori_contracts::suyori::common::v1::WatchStatus;
 
-use crate::ui::components::action_pill::artwork_fallback;
+use crate::ui::components::action_pill::artwork_image;
 use crate::ui::format::{pick_title, relation_label, watch_status_color, watch_status_label};
 use crate::ui::icons::{IconName, icon};
+use crate::ui::image_cache::ImageCache;
 use crate::ui::theme::{RADIUS_FULL, RADIUS_LG, RADIUS_SM, THEME, shadow_popover, tabular_nums};
 
 /// Build the inline Status dropdown pill (`Watching` / `On Hold` / `+ Add to Library`).
@@ -80,7 +81,12 @@ pub(crate) fn score_pill_button(score: Option<u32>) -> gpui::Stateful<Div> {
 }
 
 /// Build one horizontal `RelationCard` (`280px`) linking to a sequel/prequel/side story.
-pub(crate) fn relation_card(idx: usize, rel: &CanonicalMediaRelation) -> gpui::Stateful<Div> {
+pub(crate) fn relation_card(
+    idx: usize,
+    rel: &CanonicalMediaRelation,
+    poster_url: Option<&str>,
+    cache: &ImageCache,
+) -> gpui::Stateful<Div> {
     let kind = rel
         .relation_type
         .as_known()
@@ -108,7 +114,7 @@ pub(crate) fn relation_card(idx: usize, rel: &CanonicalMediaRelation) -> gpui::S
                 .rounded(RADIUS_SM)
                 .overflow_hidden()
                 .flex_shrink_0()
-                .child(artwork_fallback(domain)),
+                .child(artwork_image(cache, poster_url, domain)),
         )
         .child(
             div()

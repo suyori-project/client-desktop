@@ -185,6 +185,10 @@ impl RootView {
             empty_or_error,
         );
         modal_backdrop_overlay("stream-selector-backdrop", modal.into_any_element())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.selector.open = false;
+                cx.notify();
+            }))
             .into_any_element()
     }
 }

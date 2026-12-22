@@ -11,9 +11,7 @@ use std::collections::HashSet;
 
 use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::RankedStreamOption;
-use suyori_contracts::suyori::common::v1::{
-    CacheProgress, DeliveryMode, DolbyVisionProfile, HdrProfile,
-};
+use suyori_contracts::suyori::common::v1::{CacheProgress, DeliveryMode, HdrProfile};
 use suyori_contracts::suyori::plugin::v1::AvailabilityState;
 
 use crate::ui::components::action_pill::{artwork_image, modal_shell, skeleton_box};
@@ -75,8 +73,6 @@ impl StreamQuickFilter {
             ),
             Self::NoDv => {
                 opt.hdr_profile.and_then(|h| h.as_known()) != Some(HdrProfile::DolbyVision)
-                    || opt.dolby_vision_profile.and_then(|d| d.as_known())
-                        == Some(DolbyVisionProfile::DvHdr10)
             }
             Self::Subbed => {
                 !opt.subtitle_languages.is_empty()
@@ -119,12 +115,22 @@ impl StreamSelectorState {
             .collect()
     }
 
-    /// Return quick filters that have >=1 matching permitted option (prevents dead filters).
+    /// Return discriminating quick filters (`0 < matches < total`, omitted when `<= 2` options).
     pub(crate) fn available_filters(&self) -> Vec<StreamQuickFilter> {
         let permitted = self.permitted_options();
+        let total = permitted.len();
+        if total <= 2 && self.active_filters.is_empty() {
+            return Vec::new();
+        }
         StreamQuickFilter::ALL
             .into_iter()
-            .filter(|f| permitted.iter().any(|o| f.matches(o)))
+            .filter(|f| {
+                if self.active_filters.contains(f) {
+                    return true;
+                }
+                let matches = permitted.iter().filter(|o| f.matches(o)).count();
+                matches > 0 && matches < total
+            })
             .collect()
     }
 
@@ -169,7 +175,7 @@ pub(crate) fn render_stream_selector_modal(
     filter_chips: Vec<AnyElement>,
     rows: Vec<AnyElement>,
     empty_or_error: Option<AnyElement>,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let total_permitted = state.permitted_options().len();
     let count_label = if total_permitted == 1 {
         "1 version".to_owned()
@@ -307,3 +313,58 @@ pub(crate) use super::stream_row::{
     modal_backdrop_overlay, modal_header_icon, render_stream_row, resume_label, resume_toggle_bar,
     stream_filter_chip,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use suyori_contracts::suyori::common::v1::DolbyVisionProfile;
+
+    fn mk_opt(
+        height: u32,
+        hdr: Option<HdrProfile>,
+        dv: Option<DolbyVisionProfile>,
+    ) -> RankedStreamOption {
+        RankedStreamOption {
+            option_id: format!("opt-{height}"),
+            height: Some(height),
+            hdr_profile: hdr.map(Into::into),
+            dolby_vision_profile: dv.map(Into::into),
+            subtitle_languages: vec!["en".to_owned()],
+            availability: AvailabilityState::InstantCached.into(),
+            predicted_mode: DeliveryMode::DirectRedirect.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn no_dv_excludes_all_dolby_vision_and_available_filters_are_discriminating() {
+        let dv_hybrid = mk_opt(
+            2160,
+            Some(HdrProfile::DolbyVision),
+            Some(DolbyVisionProfile::DvHdr10),
+        );
+        let sdr_1080 = mk_opt(1080, Some(HdrProfile::Sdr), None);
+        let hdr_2160 = mk_opt(2160, Some(HdrProfile::Hdr10), None);
+        assert!(!StreamQuickFilter::NoDv.matches(&dv_hybrid));
+        assert!(StreamQuickFilter::NoDv.matches(&sdr_1080));
+
+        // With 2 options, filter bar stays hidden (<= 2 options).
+        let small = StreamSelectorState {
+            options: vec![dv_hybrid.clone(), sdr_1080.clone()],
+            ..Default::default()
+        };
+        assert!(small.available_filters().is_empty());
+
+        // With 3 options where all are Cached & Subbed, those redundant chips are hidden,
+        // while discriminating filters (4K, 1080p, HDR, NoDv) are surfaced.
+        let state = StreamSelectorState {
+            options: vec![dv_hybrid, sdr_1080, hdr_2160],
+            ..Default::default()
+        };
+        let filters = state.available_filters();
+        assert!(filters.contains(&StreamQuickFilter::Uhd4k));
+        assert!(filters.contains(&StreamQuickFilter::NoDv));
+        assert!(!filters.contains(&StreamQuickFilter::Cached));
+        assert!(!filters.contains(&StreamQuickFilter::Subbed));
+    }
+}

@@ -236,11 +236,11 @@ pub(crate) fn scrim_card_bottom() -> Background {
     )
 }
 
-/// Cinema Player top scrim (`elevation.scrims.playerTop`).
+/// Cinema Player top scrim (`elevation.scrims.playerTop`, deepened for crisp contrast on bright scenes).
 pub(crate) fn scrim_player_top() -> Background {
     linear_gradient(
         180.0,
-        linear_color_stop(rgba(0x0909_0BE6), 0.0),
+        linear_color_stop(rgba(0x0909_0BF5), 0.0),
         linear_color_stop(rgba(0x0909_0B00), 1.0),
     )
 }

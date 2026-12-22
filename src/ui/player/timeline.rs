@@ -221,6 +221,8 @@ pub(crate) fn render_player_timeline(
     }
 
     let left_pad = 24.0_f32;
+    let on_hover = std::rc::Rc::new(on_hover);
+    let on_hover_exit = on_hover.clone();
     let rail = div()
         .id("player-timeline-rail")
         .w_full()
@@ -230,6 +232,7 @@ pub(crate) fn render_player_timeline(
         .items_center()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
             let rel_x = (f32::from(ev.position.x) - left_pad).clamp(0.0, track_w);
             let target = (f64::from(rel_x / track_w) * safe_dur).clamp(0.0, safe_dur);
             on_seek(target, window, cx);
@@ -238,6 +241,11 @@ pub(crate) fn render_player_timeline(
             let rel_x = (f32::from(ev.position.x) - left_pad).clamp(0.0, track_w);
             let target = (f64::from(rel_x / track_w) * safe_dur).clamp(0.0, safe_dur);
             on_hover(Some(target), window, cx);
+        })
+        .on_hover(move |hovered, window, cx| {
+            if !*hovered {
+                on_hover_exit(None, window, cx);
+            }
         })
         .child(track)
         .child(

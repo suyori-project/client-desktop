@@ -4,7 +4,8 @@
 #![forbid(unsafe_code)]
 
 use gpui::{
-    AnyElement, Div, FontWeight, ObjectFit, SharedString, Stateful, div, img, prelude::*, px,
+    AnyElement, Div, FontWeight, MouseButton, ObjectFit, SharedString, Stateful, div, img,
+    prelude::*, px,
 };
 use suyori_contracts::suyori::common::v1::MediaDomain;
 
@@ -249,8 +250,9 @@ pub(crate) fn toast_banner(message: &str, is_error: bool) -> Div {
 }
 
 /// Centered translucent floating modal shell (`elevation.scrims.modalBackdrop` + `surface.frosted`).
-pub(crate) fn modal_shell(width_px: f32, content: AnyElement) -> Div {
+pub(crate) fn modal_shell(width_px: f32, content: AnyElement) -> Stateful<Div> {
     div()
+        .id("modal-shell-card")
         .w(px(width_px))
         .max_w(px(width_px))
         .rounded(RADIUS_XL)
@@ -261,6 +263,8 @@ pub(crate) fn modal_shell(width_px: f32, content: AnyElement) -> Div {
         .overflow_hidden()
         .flex()
         .flex_col()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
         .child(content)
 }
 

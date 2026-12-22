@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
 
 use crate::ui::components::action_pill::artwork_image;
 use crate::ui::format::{format_ends_at, format_local_clock, format_timestamp};
@@ -38,8 +38,9 @@ pub(crate) fn render_player_top_bar(
         .top(px(0.0))
         .left(px(0.0))
         .right(px(0.0))
-        .h(px(112.0))
+        .h(px(124.0))
         .bg(scrim_player_top())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .px(px(24.0))
         .pt(px(20.0))
         .flex()
@@ -151,6 +152,7 @@ pub(crate) fn render_player_bottom_bar(
         .right(px(0.0))
         .h(px(148.0))
         .bg(scrim_player_bottom())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .px(px(24.0))
         .pb(px(18.0))
         .flex()
@@ -187,6 +189,7 @@ pub(crate) fn render_skip_segment_pill(label: &str, hud_visible: bool) -> gpui::
         .hover(|s| s.bg(THEME.surface_interactive_hover))
         .shadow(shadow_popover())
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .items_center()
         .gap(px(10.0))
@@ -235,6 +238,7 @@ pub(crate) fn render_up_next_card(
         .border_1()
         .border_color(THEME.border_default)
         .shadow(shadow_popover())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .flex_col()
         .gap(px(10.0))

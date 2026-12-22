@@ -49,6 +49,14 @@ impl Default for CalendarState {
     }
 }
 
+/// Number of calendar days displayed for a [`CalendarMode`] (`7` for Week, `28` for Month).
+pub(crate) const fn calendar_day_count(mode: CalendarMode) -> i64 {
+    match mode {
+        CalendarMode::Week => 7,
+        CalendarMode::Month => 28,
+    }
+}
+
 impl CalendarState {
     /// Compute the local Monday–Sunday `[start, end)` UTC window for `self.week_offset`.
     pub(crate) fn window_bounds(&self) -> (Date, Date, OffsetDateTime, OffsetDateTime) {
@@ -56,11 +64,7 @@ impl CalendarState {
         let today = OffsetDateTime::now_utc().to_offset(offset).date();
         let days_from_mon = i64::from(today.weekday().number_days_from_monday());
         let monday = today - Duration::days(days_from_mon) + Duration::weeks(self.week_offset);
-        let days = if self.mode == CalendarMode::Month {
-            28
-        } else {
-            7
-        };
+        let days = calendar_day_count(self.mode);
         let end_date = monday + Duration::days(days);
         let start_dt = monday
             .midnight()
@@ -186,13 +190,13 @@ pub(crate) fn calendar_entry_row(
     )
 }
 
-/// Render the full Airing Schedule header and 7-column calendar grid.
+/// Render the full Airing Schedule header and 7-column week/month calendar grid.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_calendar_view(
     state: &CalendarState,
     nav_controls: AnyElement,
     filter_controls: AnyElement,
-    day_columns: Vec<AnyElement>,
+    week_rows: Vec<AnyElement>,
     error_banner: Option<AnyElement>,
     empty_library_cta: Option<AnyElement>,
     is_ultrawide: bool,
@@ -201,7 +205,6 @@ pub(crate) fn render_calendar_view(
 
     let mut root = div()
         .w_full()
-        .max_w(px(2240.0))
         .px(px(pad_x))
         .py(px(24.0))
         .flex()
@@ -253,7 +256,14 @@ pub(crate) fn render_calendar_view(
     if let Some(empty) = empty_library_cta {
         root = root.child(empty);
     } else {
-        root = root.child(div().w_full().flex().items_start().children(day_columns));
+        root = root.child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .children(week_rows),
+        );
     }
 
     root
@@ -264,6 +274,7 @@ pub(crate) fn render_day_column(
     date: Date,
     today: Date,
     is_last: bool,
+    compact: bool,
     rows: Vec<AnyElement>,
 ) -> Div {
     let is_today = date == today;
@@ -303,9 +314,9 @@ pub(crate) fn render_day_column(
     let mut col = div()
         .flex_1()
         .min_w(px(0.0))
-        .min_h(px(480.0))
+        .min_h(px(if compact { 148.0 } else { 480.0 }))
         .px(px(8.0))
-        .pb(px(16.0))
+        .pb(px(12.0))
         .flex()
         .flex_col()
         .gap(px(6.0));
