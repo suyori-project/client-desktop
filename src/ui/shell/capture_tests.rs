@@ -22,6 +22,7 @@ use super::root_view::{RootView, Route};
 use crate::ui::Settings;
 use crate::ui::icons::SuyoriAssets;
 use crate::ui::player::popovers::PlayerPopover;
+use crate::ui::views::calendar_view::CalendarMode;
 use crate::ui::views::detail::title_details::DetailPopover;
 use crate::video::{ProbeRendererMetrics, ProbeWaylandRendererFactory, VideoSource};
 
@@ -47,6 +48,7 @@ const SHOTS: &[ShotSpec] = &[
     shot("02-home-1440x900", 1440.0, 900.0, false),
     shot("02b-discover-1440x900", 1440.0, 900.0, false),
     shot("03-calendar-1440x900", 1440.0, 900.0, false),
+    shot("03b-calendar-month-1440x900", 1440.0, 900.0, false),
     shot("04-library-1440x900", 1440.0, 900.0, false),
     shot("04b-library-conflicts-1440x900", 1440.0, 900.0, false),
     shot("05-title-details-1440x900", 1440.0, 900.0, false),
@@ -105,7 +107,11 @@ impl CaptureDriver {
                 view.route = Route::Browse(NavDestination::Discover);
             } else if spec.name.starts_with("02-home") {
                 view.route = Route::Browse(NavDestination::Home);
+            } else if spec.name.starts_with("03b-calendar-month") {
+                view.calendar.mode = CalendarMode::Month;
+                view.route = Route::Browse(NavDestination::Calendar);
             } else if spec.name.starts_with("03-calendar") {
+                view.calendar.mode = CalendarMode::Week;
                 view.route = Route::Browse(NavDestination::Calendar);
             } else if spec.name.starts_with("04b-library-conflicts") {
                 view.route = Route::Browse(NavDestination::Library);

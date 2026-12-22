@@ -9,6 +9,7 @@ mod capture_fixtures;
 mod capture_playback;
 #[cfg(all(test, target_os = "linux"))]
 mod capture_tests;
+mod focus;
 pub(crate) mod nav_rail;
 mod playback_flow;
 mod replies;

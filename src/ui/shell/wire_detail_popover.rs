@@ -166,6 +166,7 @@ impl RootView {
                     .child(
                         text_field_box("detail-notes-input", &self.notes_field, None).on_click(
                             cx.listener(|this, _, _, cx| {
+                                this.blur_all_fields();
                                 this.notes_field.focused = true;
                                 cx.notify();
                             }),

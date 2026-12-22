@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
 use suyori_contracts::suyori::api::v1::{CanonicalMedia, GetMediaResponse};
 use suyori_contracts::suyori::plugin::v1::EpisodeMetadata;
 use time::OffsetDateTime;
@@ -336,6 +336,7 @@ pub(crate) fn render_episode_card(
 /// Subtle per-episode `Versions` icon button (`32×32px`).
 pub(crate) fn episode_versions_btn(idx: usize) -> gpui::Stateful<Div> {
     icon_button(format!("ep-ver-{idx}"), IconName::Layers, 32.0, false)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// Subtle per-episode `...` overflow menu button (`32×32px`).
@@ -346,4 +347,5 @@ pub(crate) fn episode_more_btn(idx: usize) -> gpui::Stateful<Div> {
         32.0,
         false,
     )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }

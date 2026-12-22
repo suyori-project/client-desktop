@@ -30,6 +30,7 @@ impl RootView {
         match reply {
             WorkerReply::Providers(providers) => {
                 self.auth_busy = false;
+                self.blur_all_fields();
                 let host = url::Url::parse(&self.settings.server_url)
                     .ok()
                     .and_then(|u| u.host_str().map(str::to_owned))
@@ -41,6 +42,7 @@ impl RootView {
             }
             WorkerReply::AuthorizeBrowser(url) => {
                 self.auth_busy = false;
+                self.blur_all_fields();
                 let _ = open::that_detached(url.as_str());
                 let host = url::Url::parse(&self.settings.server_url)
                     .ok()
@@ -53,6 +55,7 @@ impl RootView {
             }
             WorkerReply::DeviceCode(device) => {
                 self.auth_busy = false;
+                self.blur_all_fields();
                 let (host, plugin_id) = match &self.auth_stage {
                     AuthStage::SignIn {
                         server_host,
@@ -98,6 +101,7 @@ impl RootView {
             } => {
                 self.auth_busy = false;
                 self.auth_error = None;
+                self.blur_all_fields();
                 self.profiles = profiles.clone();
                 self.available_trackers = trackers;
                 self.active_profile_id = active_profile_id;
@@ -117,6 +121,7 @@ impl RootView {
                 self.shelves_error = None;
                 self.shelves_by_placement.insert(placement, shelves);
                 if self.route == Route::Auth {
+                    self.blur_all_fields();
                     self.route = Route::Browse(NavDestination::Home);
                 }
             }
@@ -187,6 +192,15 @@ impl RootView {
                     && let Some(m) = d.media.as_option_mut()
                 {
                     m.profile_entry = suyori_contracts::buffa::MessageField::none();
+                }
+                for shelves in self.shelves_by_placement.values_mut() {
+                    for shelf in shelves.iter_mut() {
+                        for item in &mut shelf.items {
+                            if item.r#ref.canonical_id == media_id {
+                                item.profile_entry = suyori_contracts::buffa::MessageField::none();
+                            }
+                        }
+                    }
                 }
                 self.show_toast("Removed from library", false);
             }

@@ -41,7 +41,6 @@ pub(crate) enum AuthStage {
 /// Render the centered obsidian sign-in gate (`max-width: 360px` column).
 pub(crate) fn render_auth_gate(
     stage: &AuthStage,
-    server_field: &TextFieldState,
     busy: bool,
     error: Option<&str>,
     actions: AuthActions,
@@ -168,6 +167,14 @@ pub(crate) fn render_auth_gate(
                         .text_color(THEME.brand_accent)
                         .child(host),
                 )
+                .when_some(error, |d, msg| {
+                    d.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(THEME.status_error)
+                            .child(msg.to_owned()),
+                    )
+                })
                 .child(
                     div()
                         .w_full()
@@ -216,6 +223,14 @@ pub(crate) fn render_auth_gate(
                     .text_color(THEME.brand_accent)
                     .child(device.verification_uri.clone()),
             )
+            .when_some(error, |d, msg| {
+                d.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(THEME.status_error)
+                        .child(msg.to_owned()),
+                )
+            })
             .child(div().pt(px(8.0)).child(actions.secondary_action))
             .into_any_element(),
 
@@ -243,7 +258,6 @@ pub(crate) fn render_auth_gate(
             .into_any_element(),
     };
 
-    let _ = (server_field, busy);
     div()
         .size_full()
         .bg(THEME.canvas_base)
@@ -265,7 +279,16 @@ pub(crate) fn render_auth_gate(
                 .flex_col()
                 .items_center()
                 .child(wordmark)
-                .child(body),
+                .child(body)
+                .when(busy, |d| {
+                    d.child(
+                        div()
+                            .pt(px(12.0))
+                            .text_size(px(12.0))
+                            .text_color(THEME.text_tertiary)
+                            .child("Connecting…"),
+                    )
+                }),
         )
 }
 

@@ -21,6 +21,7 @@ impl RootView {
     pub(super) fn render_settings_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let close_btn = icon_button("settings-close", IconName::X, 34.0, false)
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.settings_open = false;
                 cx.notify();
             }))
@@ -205,6 +206,7 @@ impl RootView {
                             .child(
                                 text_field_box("new-profile-input", &self.new_profile_field, None)
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        this.blur_all_fields();
                                         this.new_profile_field.focused = true;
                                         cx.notify();
                                     })),
@@ -292,6 +294,7 @@ impl RootView {
         );
         modal_backdrop_overlay("settings-modal-backdrop", modal.into_any_element())
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.settings_open = false;
                 cx.notify();
             }))

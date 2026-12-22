@@ -4,7 +4,7 @@
 
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
-use super::root_view::RootView;
+use super::root_view::{RootView, Route};
 use crate::ui::components::action_pill::{filter_chip, secondary_pill};
 use crate::ui::icons::IconName;
 use crate::ui::player::stream_selector::{
@@ -34,6 +34,10 @@ impl RootView {
         let close_btn = modal_header_icon("ss-close", IconName::X)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.selector.open = false;
+                if this.route == Route::Player {
+                    this.player_state.wake_hud();
+                    this.schedule_hud_autohide_check(cx);
+                }
                 cx.notify();
             }))
             .into_any_element();
@@ -187,6 +191,10 @@ impl RootView {
         modal_backdrop_overlay("stream-selector-backdrop", modal.into_any_element())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.selector.open = false;
+                if this.route == Route::Player {
+                    this.player_state.wake_hud();
+                    this.schedule_hud_autohide_check(cx);
+                }
                 cx.notify();
             }))
             .into_any_element()

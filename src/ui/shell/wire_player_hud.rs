@@ -38,12 +38,17 @@ impl RootView {
             watch_together_status_pill(count)
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
+                    this.blur_all_fields();
                     this.player_state.open_popover =
                         if this.player_state.open_popover == Some(PlayerPopover::WatchTogether) {
                             None
                         } else {
                             Some(PlayerPopover::WatchTogether)
                         };
+                    this.player_state.wake_hud();
+                    if this.player_state.open_popover.is_none() {
+                        this.schedule_hud_autohide_check(cx);
+                    }
                     cx.notify();
                 }))
                 .into_any_element()
@@ -87,6 +92,7 @@ impl RootView {
                     ent.update(cx, |this, cx| {
                         let _ = this.video_player.borrow().seek_exact(target);
                         this.player_state.wake_hud();
+                        this.schedule_hud_autohide_check(cx);
                         cx.notify();
                     });
                 }
@@ -121,6 +127,7 @@ impl RootView {
             cx.stop_propagation();
             let _ = this.video_player.borrow().toggle_pause();
             this.player_state.wake_hud();
+            this.schedule_hud_autohide_check(cx);
             cx.notify();
         }))
         .into_any_element();
@@ -130,6 +137,7 @@ impl RootView {
                 cx.stop_propagation();
                 let _ = this.video_player.borrow().seek_relative(-10.0);
                 this.player_state.wake_hud();
+                this.schedule_hud_autohide_check(cx);
                 cx.notify();
             }))
             .into_any_element();
@@ -139,6 +147,7 @@ impl RootView {
                 cx.stop_propagation();
                 let _ = this.video_player.borrow().seek_relative(10.0);
                 this.player_state.wake_hud();
+                this.schedule_hud_autohide_check(cx);
                 cx.notify();
             }))
             .into_any_element();
@@ -263,12 +272,17 @@ impl RootView {
         )
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
+            this.blur_all_fields();
             this.player_state.open_popover =
                 if this.player_state.open_popover == Some(PlayerPopover::Tracks) {
                     None
                 } else {
                     Some(PlayerPopover::Tracks)
                 };
+            this.player_state.wake_hud();
+            if this.player_state.open_popover.is_none() {
+                this.schedule_hud_autohide_check(cx);
+            }
             cx.notify();
         }))
         .into_any_element();
@@ -281,12 +295,17 @@ impl RootView {
         )
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
+            this.blur_all_fields();
             this.player_state.open_popover =
                 if this.player_state.open_popover == Some(PlayerPopover::WatchTogether) {
                     None
                 } else {
                     Some(PlayerPopover::WatchTogether)
                 };
+            this.player_state.wake_hud();
+            if this.player_state.open_popover.is_none() {
+                this.schedule_hud_autohide_check(cx);
+            }
             cx.notify();
         }))
         .into_any_element();
@@ -299,12 +318,17 @@ impl RootView {
         )
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
+            this.blur_all_fields();
             this.player_state.open_popover =
                 if this.player_state.open_popover == Some(PlayerPopover::Settings) {
                     None
                 } else {
                     Some(PlayerPopover::Settings)
                 };
+            this.player_state.wake_hud();
+            if this.player_state.open_popover.is_none() {
+                this.schedule_hud_autohide_check(cx);
+            }
             cx.notify();
         }))
         .into_any_element();

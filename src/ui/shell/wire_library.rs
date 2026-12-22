@@ -46,6 +46,7 @@ impl RootView {
         )
         .h(px(36.0))
         .on_click(cx.listener(|this, _, _, cx| {
+            this.blur_all_fields();
             this.library_filter_field.focused = true;
             cx.notify();
         }))

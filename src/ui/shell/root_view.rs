@@ -233,6 +233,9 @@ impl RootView {
     }
 
     pub(crate) fn connect_server(&mut self, cx: &mut Context<Self>) {
+        if self.auth_busy {
+            return;
+        }
         let url = self.server_field.value.trim().to_owned();
         if url.is_empty() {
             self.auth_error = Some("Enter a server address to continue.".to_owned());
@@ -242,6 +245,7 @@ impl RootView {
         if let Some(old) = self.worker.take() {
             old.close();
         }
+        self.blur_all_fields();
         self.settings.server_url = url.clone();
         DesktopConfig::save_server_url(&url);
         self.auth_busy = true;
@@ -268,6 +272,7 @@ impl RootView {
     }
 
     pub(crate) fn navigate_to(&mut self, dest: NavDestination, cx: &mut Context<Self>) {
+        self.blur_all_fields();
         self.previous_browse = dest;
         self.route = Route::Browse(dest);
         self.avatar_popover_open = false;
@@ -290,6 +295,7 @@ impl RootView {
 
     pub(crate) fn open_title_details(&mut self, media_id: String, cx: &mut Context<Self>) {
         // Locked surface contract: card clicks ONLY open Title Details, NEVER ResolvePlayback.
+        self.blur_all_fields();
         self.route = Route::TitleDetails(media_id.clone());
         self.detail = TitleDetailState {
             loading: true,

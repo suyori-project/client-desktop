@@ -27,6 +27,7 @@ impl RootView {
         if self.selector.open {
             if hotkey == PlayerHotkey::EscapeLayer {
                 self.selector.open = false;
+                self.schedule_hud_autohide_check(cx);
                 cx.notify();
             }
             return;
@@ -65,6 +66,7 @@ impl RootView {
                 self.player_state.stats_open = !self.player_state.stats_open;
             }
             PlayerHotkey::EscapeLayer => {
+                self.blur_all_fields();
                 if self.player_state.open_popover.is_some() {
                     self.player_state.open_popover = None;
                 } else if self.player_state.stats_open {
@@ -82,8 +84,11 @@ impl RootView {
     }
 
     pub(super) fn open_in_player_versions(&mut self, cx: &mut Context<Self>) {
+        self.blur_all_fields();
         if self.selector.open {
             self.selector.open = false;
+            self.player_state.wake_hud();
+            self.schedule_hud_autohide_check(cx);
             cx.notify();
             return;
         }
@@ -161,6 +166,7 @@ impl RootView {
                     return;
                 }
                 if this.player_state.open_popover.is_some() {
+                    this.blur_all_fields();
                     this.player_state.open_popover = None;
                     this.player_state.wake_hud();
                     this.schedule_hud_autohide_check(cx);

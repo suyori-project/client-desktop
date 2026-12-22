@@ -22,16 +22,24 @@ impl RootView {
         let stage = self.auth_stage.clone();
         let server_input = server_address_box(&self.server_field)
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.server_field.focused = true;
                 cx.notify();
             }))
             .into_any_element();
 
+        let busy = self.auth_busy;
         let primary_action = match &stage {
-            AuthStage::ServerAddress => primary_pill("auth-continue", "Continue", None)
-                .w_full()
-                .on_click(cx.listener(|this, _, _, cx| this.connect_server(cx)))
-                .into_any_element(),
+            AuthStage::ServerAddress => {
+                let label = if busy { "Connecting…" } else { "Continue" };
+                let btn = primary_pill("auth-continue", label, None).w_full();
+                if busy {
+                    btn.opacity(0.65).into_any_element()
+                } else {
+                    btn.on_click(cx.listener(|this, _, _, cx| this.connect_server(cx)))
+                        .into_any_element()
+                }
+            }
             AuthStage::SignIn { .. } => secondary_pill("auth-retry", "Retry", None)
                 .w_full()
                 .on_click(cx.listener(|this, _, _, cx| this.connect_server(cx)))
@@ -51,6 +59,7 @@ impl RootView {
         let secondary_action = secondary_pill("auth-cancel", "Cancel", None)
             .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.auth_stage = AuthStage::ServerAddress;
                 this.auth_busy = false;
                 this.auth_error = None;
@@ -65,6 +74,7 @@ impl RootView {
             .cursor_pointer()
             .child("Change")
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.auth_stage = AuthStage::ServerAddress;
                 this.auth_error = None;
                 this.server_field.focused = true;
@@ -78,16 +88,22 @@ impl RootView {
             for (idx, prov) in providers.iter().enumerate() {
                 if prov.supports_oidc_pkce {
                     let pid = prov.plugin_id.clone();
-                    provider_buttons.push(
-                        provider_sign_in_pill(idx, &prov.display_name)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.auth_busy = true;
-                                this.auth_error = None;
-                                this.send(WorkerRequest::Login(pid.clone()));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
+                    let btn = provider_sign_in_pill(idx, &prov.display_name);
+                    provider_buttons.push(if busy {
+                        btn.opacity(0.65).into_any_element()
+                    } else {
+                        btn.on_click(cx.listener(move |this, _, _, cx| {
+                            if this.auth_busy {
+                                return;
+                            }
+                            this.blur_all_fields();
+                            this.auth_busy = true;
+                            this.auth_error = None;
+                            this.send(WorkerRequest::Login(pid.clone()));
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                    });
                 }
             }
             if let Some(dev_prov) = providers.iter().find(|p| p.supports_device_flow) {
@@ -101,7 +117,12 @@ impl RootView {
                         .cursor_pointer()
                         .child("Sign in with a code")
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.auth_busy {
+                                return;
+                            }
+                            this.blur_all_fields();
                             this.auth_busy = true;
+                            this.auth_error = None;
                             this.send(WorkerRequest::BeginDeviceLogin(pid.clone()));
                             cx.notify();
                         }))
@@ -170,7 +191,6 @@ impl RootView {
 
         render_auth_gate(
             &stage,
-            &self.server_field,
             self.auth_busy,
             self.auth_error.as_deref(),
             AuthActions {
@@ -344,6 +364,7 @@ impl RootView {
         self.active_profile_id = None;
         self.shelves_by_placement.clear();
         self.library = LibraryState::default();
+        self.blur_all_fields();
         self.settings_open = false;
         self.avatar_popover_open = false;
         self.auth_stage = AuthStage::ServerAddress;

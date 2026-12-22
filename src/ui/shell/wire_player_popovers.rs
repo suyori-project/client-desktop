@@ -143,14 +143,7 @@ impl RootView {
                         .into_any_element();
 
                 render_settings_popover(
-                    speed_btns,
-                    auto_next,
-                    auto_skip,
-                    sub_delay,
-                    ass_row,
-                    &mpv.hwdec_current,
-                    deband_row,
-                    stats_row,
+                    speed_btns, auto_next, auto_skip, sub_delay, ass_row, deband_row, stats_row,
                 )
                 .into_any_element()
             }
@@ -246,6 +239,7 @@ impl RootView {
                     .h(px(36.0))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
+                        this.blur_all_fields();
                         this.room_code_field.focused = true;
                         cx.notify();
                     }))

@@ -2,7 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashSet;
+
 use gpui::{AnyElement, Context, div, prelude::*, px};
+use suyori_contracts::suyori::api::v1::CanonicalMedia;
 use suyori_contracts::suyori::common::v1::MediaDomain;
 
 use super::nav_rail::NavDestination;
@@ -214,6 +217,7 @@ impl RootView {
         let poster_w = if is_ultrawide { 200.0 } else { 184.0 };
         let search_input = discover_search_box(&self.search_field)
             .on_click(cx.listener(|this, _, _, cx| {
+                this.blur_all_fields();
                 this.search_field.focused = true;
                 cx.notify();
             }))
@@ -246,15 +250,15 @@ impl RootView {
             })
             .collect();
 
-        let source_pool: Vec<suyori_contracts::suyori::api::v1::CanonicalMedia> =
+        let source_pool: Vec<CanonicalMedia> =
             if !self.search_results.is_empty() || !self.search_field.value.trim().is_empty() {
                 self.search_results.clone()
             } else {
-                self.shelves_by_placement
-                    .values()
-                    .flat_map(|ss| ss.iter().flat_map(|s| s.items.iter()))
-                    .cloned()
-                    .collect()
+                dedup_media_by_id(
+                    self.shelves_by_placement
+                        .values()
+                        .flat_map(|ss| ss.iter().flat_map(|s| s.items.iter())),
+                )
             };
 
         let mut genres: Vec<String> = source_pool
@@ -350,5 +354,47 @@ impl RootView {
             is_ultrawide,
         )
         .into_any_element()
+    }
+}
+
+/// Deduplicate media items by `canonical_id` while preserving insertion order.
+pub(crate) fn dedup_media_by_id<'a>(
+    items: impl Iterator<Item = &'a CanonicalMedia>,
+) -> Vec<CanonicalMedia> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for media in items {
+        if seen.insert(media.r#ref.canonical_id.as_str()) {
+            out.push(media.clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dedup_media_by_id;
+    use suyori_contracts::buffa::MessageField;
+    use suyori_contracts::suyori::api::v1::CanonicalMedia;
+    use suyori_contracts::suyori::common::v1::CanonicalRef;
+
+    fn mk(id: &str) -> CanonicalMedia {
+        CanonicalMedia {
+            r#ref: MessageField::some(CanonicalRef {
+                canonical_id: id.to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dedup_media_by_id_preserves_order_and_drops_duplicates() {
+        let items = [mk("a"), mk("b"), mk("a"), mk("c"), mk("b")];
+        let ids: Vec<String> = dedup_media_by_id(items.iter())
+            .into_iter()
+            .map(|m| m.r#ref.canonical_id.clone())
+            .collect();
+        assert_eq!(ids, vec!["a", "b", "c"]);
     }
 }

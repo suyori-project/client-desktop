@@ -38,7 +38,6 @@ pub(crate) fn render_settings_popover(
     auto_skip_row: AnyElement,
     sub_delay_row: AnyElement,
     ass_styling_row: AnyElement,
-    hwdec_label: &str,
     deband_row: AnyElement,
     stats_row: AnyElement,
 ) -> Stateful<Div> {
@@ -83,29 +82,6 @@ pub(crate) fn render_settings_popover(
         .child(auto_skip_row)
         .child(sub_delay_row)
         .child(ass_styling_row)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_size(px(12.0))
-                .child(
-                    div()
-                        .text_color(THEME.text_secondary)
-                        .child("Hardware decode"),
-                )
-                .child(
-                    div()
-                        .text_color(THEME.text_primary)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(if hwdec_label.is_empty() {
-                            "Software".to_owned()
-                        } else {
-                            hwdec_label.to_owned()
-                        }),
-                ),
-        )
         .child(deband_row)
         .child(div().w_full().h(px(1.0)).bg(THEME.border_subtle))
         .child(stats_row)

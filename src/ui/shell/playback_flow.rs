@@ -10,6 +10,7 @@ use suyori_contracts::suyori::api::v1::{
 };
 use suyori_contracts::suyori::plugin::v1::EpisodeMetadata;
 
+use super::focus::ActiveTextInput;
 use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::app::ActivePlaybackSession;
@@ -136,6 +137,7 @@ impl RootView {
             }
             self.send(WorkerRequest::StopPlayback(sample));
         }
+        self.blur_all_fields();
         self.player_state.open_popover = None;
         self.player_state.stats_open = false;
         self.player_state.recovery_error = None;
@@ -175,6 +177,7 @@ impl RootView {
                 Some("Couldn't open this stream. Try another version.".to_owned());
             return;
         }
+        self.blur_all_fields();
         self.selector.open = false;
         self.selector.acquiring_option_id = None;
         self.selector.cache_progress = None;
@@ -208,9 +211,11 @@ impl RootView {
     pub(super) fn poll_video_and_timers(&mut self, cx: &mut Context<Self>) {
         let mut trigger_failover = None;
         let mut progress_to_report = None;
+        let paused_now;
         {
             let mut vp = self.video_player.borrow_mut();
             let _ = vp.poll();
+            paused_now = vp.state.paused;
             if let Some(_code) = vp.state.last_error.take() {
                 trigger_failover = vp.state.position;
             }
@@ -256,6 +261,10 @@ impl RootView {
                 resume_seconds: Some(resume_pos),
             });
         }
+        if self.route == Route::Player {
+            self.player_state
+                .update_auto_hide(paused_now, self.selector.open || self.settings_open);
+        }
         if let Some(t) = &self.toast
             && Instant::now() >= t.expires_at
         {
@@ -272,56 +281,60 @@ impl RootView {
     ) {
         let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
 
-        // 1. Route text input to whichever single-line field is currently focused.
-        if self.server_field.focused {
-            match self.server_field.handle_key(event, clipboard) {
-                TextKeyAction::Submit => self.connect_server(cx),
-                TextKeyAction::Changed | TextKeyAction::Escape => cx.notify(),
-                TextKeyAction::Ignored => {}
+        // 1. Route text input ONLY to a focused field whose owning route/stage/popover is active.
+        match self.active_text_input() {
+            Some(ActiveTextInput::ServerAddress) => {
+                match self.server_field.handle_key(event, clipboard) {
+                    TextKeyAction::Submit => self.connect_server(cx),
+                    TextKeyAction::Changed | TextKeyAction::Escape => cx.notify(),
+                    TextKeyAction::Ignored => {}
+                }
+                return;
             }
-            return;
-        }
-        if self.search_field.focused {
-            match self.search_field.handle_key(event, clipboard) {
-                TextKeyAction::Submit => {
-                    let q = self.search_field.value.trim().to_owned();
-                    if !q.is_empty() {
-                        self.search_loading = true;
-                        self.send(WorkerRequest::Search {
-                            query: q,
-                            domain: self.discover_filters.domain,
-                        });
+            Some(ActiveTextInput::DiscoverSearch) => {
+                match self.search_field.handle_key(event, clipboard) {
+                    TextKeyAction::Submit => {
+                        let q = self.search_field.value.trim().to_owned();
+                        if !q.is_empty() {
+                            self.search_loading = true;
+                            self.send(WorkerRequest::Search {
+                                query: q,
+                                domain: self.discover_filters.domain,
+                            });
+                        }
+                        cx.notify();
                     }
+                    TextKeyAction::Changed | TextKeyAction::Escape => cx.notify(),
+                    TextKeyAction::Ignored => {}
+                }
+                return;
+            }
+            Some(ActiveTextInput::LibraryFilter) => {
+                if self.library_filter_field.handle_key(event, clipboard) != TextKeyAction::Ignored
+                {
                     cx.notify();
                 }
-                TextKeyAction::Changed | TextKeyAction::Escape => cx.notify(),
-                TextKeyAction::Ignored => {}
+                return;
             }
-            return;
-        }
-        if self.library_filter_field.focused {
-            if self.library_filter_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
-                cx.notify();
+            Some(ActiveTextInput::DetailNotes) => {
+                if self.notes_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
+                    cx.notify();
+                }
+                return;
             }
-            return;
-        }
-        if self.notes_field.focused {
-            if self.notes_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
-                cx.notify();
+            Some(ActiveTextInput::NewProfile) => {
+                if self.new_profile_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
+                    cx.notify();
+                }
+                return;
             }
-            return;
-        }
-        if self.new_profile_field.focused {
-            if self.new_profile_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
-                cx.notify();
+            Some(ActiveTextInput::RoomCode) => {
+                if self.room_code_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
+                    cx.notify();
+                }
+                return;
             }
-            return;
-        }
-        if self.room_code_field.focused {
-            if self.room_code_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
-                cx.notify();
-            }
-            return;
+            None => {}
         }
 
         // 2. Cinema Player hotkeys (suppressed when external modals are open except Esc).
@@ -342,6 +355,7 @@ impl RootView {
                 cx.notify();
             }
         } else if ks.key == "escape" {
+            self.blur_all_fields();
             if self.selector.open {
                 self.selector.open = false;
             } else if self.settings_open {
