@@ -47,14 +47,8 @@ impl PlaybackService for MockDesktopApi {
         Ok(Response::new(ResolvePlaybackResponse {
             primary_stream: MessageField::some(MediaStreamDescriptor {
                 session_id: "stream-sess-1".to_owned(),
-                delivery_mode: EnumValue::from(DeliveryMode::DELIVERY_MODE_DIRECT_REDIRECT),
-                stream_url: "https://cdn.example.org/anime/ep01.mkv".to_owned(),
-                required_headers: [(
-                    "X-Stream-Token".to_owned(),
-                    "direct-signed-token".to_owned(),
-                )]
-                .into_iter()
-                .collect(),
+                delivery_mode: EnumValue::from(DeliveryMode::DELIVERY_MODE_DIRECT_STREAM),
+                stream_url: "/media/streams/ticket-ep01".to_owned(),
                 container: "mkv".to_owned(),
                 video_codec: "hevc".to_owned(),
                 audio_codec: "flac".to_owned(),
@@ -69,29 +63,31 @@ impl PlaybackService for MockDesktopApi {
                 language: "en".to_owned(),
                 label: "English (Styled ASS)".to_owned(),
                 format: "ass".to_owned(),
+                url: Some("/media/assets/sub-ass-en.ass".to_owned()),
                 source_plugin_id: "embedded".to_owned(),
                 ..Default::default()
             }],
+            font_urls: vec!["/media/assets/default-font.ttf".to_owned()],
             segments: vec![
                 MediaSegment {
                     kind: EnumValue::from(MediaSegmentKind::MEDIA_SEGMENT_KIND_INTRO),
                     start_seconds: 85.0,
                     end_seconds: 175.0,
-                    source_plugin_id: "enrichment_segments".to_owned(),
+                    source_plugin_id: "plugin_segments".to_owned(),
                     ..Default::default()
                 },
                 MediaSegment {
                     kind: EnumValue::from(MediaSegmentKind::MEDIA_SEGMENT_KIND_OUTRO),
                     start_seconds: 1320.0,
                     end_seconds: 1410.0,
-                    source_plugin_id: "enrichment_segments".to_owned(),
+                    source_plugin_id: "plugin_segments".to_owned(),
                     ..Default::default()
                 },
             ],
             trace: MessageField::some(FallbackTrace {
                 trace_id: "trace-desktop-1".to_owned(),
-                selected_mode: EnumValue::from(DeliveryMode::DELIVERY_MODE_DIRECT_REDIRECT),
-                selected_source_plugin_id: "source_http".to_owned(),
+                selected_mode: EnumValue::from(DeliveryMode::DELIVERY_MODE_DIRECT_STREAM),
+                selected_source_plugin_id: "plugin_media".to_owned(),
                 ..Default::default()
             }),
             ..Default::default()

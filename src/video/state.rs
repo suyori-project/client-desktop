@@ -3,8 +3,8 @@
 #![forbid(unsafe_code)]
 
 use serde::Deserialize;
-use suyori_contracts::suyori::plugin::v1::MediaStreamDescriptor;
-use url::Url;
+use suyori_client_core::playback::{PlaybackContinuation, resolve_media_url};
+use url::{Host, Url};
 
 use super::abi::{FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_INT64, FORMAT_STRING};
 use crate::DesktopError;
@@ -30,6 +30,7 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
     ("audio-file-auto", "no"),
     ("osc", "no"),
     ("osd-level", "0"),
+    ("audio-fallback-to-null", "yes"),
     ("tls-verify", "yes"),
 ];
 
@@ -60,6 +61,10 @@ pub(crate) const PROPERTIES: &[(&str, i32)] = &[
     ("hwdec-current", FORMAT_STRING),
     ("frame-drop-count", FORMAT_INT64),
     ("track-list/count", FORMAT_INT64),
+    ("current-tracks/audio/id", FORMAT_INT64),
+    ("current-tracks/sub/id", FORMAT_INT64),
+    ("aid", FORMAT_STRING),
+    ("sid", FORMAT_STRING),
 ];
 
 /// Track category enumerated from `libmpv`'s `track-list` JSON property.
@@ -218,6 +223,7 @@ impl MpvState {
             b"video-params/hw-pixelformat" => self.hw_pixel_format = value.to_owned(),
             b"hwdec-current" => self.hwdec_current = value.to_owned(),
             b"sub-ass-override" => self.ass_override = value != "no",
+            b"aid" | b"sid" => self.tracks_dirty = true,
             _ => {}
         }
     }
@@ -239,7 +245,9 @@ impl MpvState {
         match property {
             b"frame-drop-count" if value >= 0 => self.dropped_frames = value as u64,
             b"audio-params/channel-count" if value >= 0 => self.audio_channels = value as u32,
-            b"track-list/count" => self.tracks_dirty = true,
+            b"track-list/count" | b"current-tracks/audio/id" | b"current-tracks/sub/id" => {
+                self.tracks_dirty = true
+            }
             _ => {}
         }
     }
@@ -284,6 +292,67 @@ impl MpvState {
         })
     }
 
+    /// Snapshot current playback position and selected audio/subtitle tracks for failover.
+    pub(crate) fn active_continuation(&self) -> PlaybackContinuation {
+        let mut continuation = PlaybackContinuation::default();
+        if let Some(pos) = self.position.filter(|p| p.is_finite() && *p >= 0.0) {
+            let _ = continuation.record_position(pos);
+        }
+        let audio_lang = self
+            .tracks
+            .iter()
+            .find(|t| t.kind == MpvTrackKind::Audio && t.selected)
+            .map(|t| t.lang.as_str());
+        let sub = if self.subtitles {
+            self.tracks
+                .iter()
+                .find(|t| t.kind == MpvTrackKind::Subtitle && t.selected)
+        } else {
+            None
+        };
+        let sub_lang = sub.map(|t| t.lang.as_str());
+        let sub_title = sub.map(|t| t.title.as_str());
+        continuation.record_tracks(audio_lang, sub_lang, sub_title);
+        continuation
+    }
+
+    /// Find a matching audio track ID by language tag (case-insensitive).
+    pub(crate) fn find_matching_audio_track(&self, language: &str) -> Option<i64> {
+        let wanted = language.trim();
+        if wanted.is_empty() {
+            return None;
+        }
+        self.tracks
+            .iter()
+            .find(|t| t.kind == MpvTrackKind::Audio && t.lang.eq_ignore_ascii_case(wanted))
+            .map(|t| t.id)
+    }
+
+    /// Find a matching subtitle track ID by language tag and/or title (case-insensitive).
+    pub(crate) fn find_matching_subtitle_track(
+        &self,
+        language: Option<&str>,
+        title_or_id: Option<&str>,
+    ) -> Option<i64> {
+        let wanted_title = title_or_id.map(str::trim).filter(|s| !s.is_empty());
+        let wanted_lang = language.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(title) = wanted_title
+            && let Some(track) = self.tracks.iter().find(|t| {
+                t.kind == MpvTrackKind::Subtitle
+                    && t.title.eq_ignore_ascii_case(title)
+                    && wanted_lang.is_none_or(|lang| t.lang.eq_ignore_ascii_case(lang))
+            })
+        {
+            return Some(track.id);
+        }
+        wanted_lang.and_then(|lang| {
+            self.tracks
+                .iter()
+                .find(|t| t.kind == MpvTrackKind::Subtitle && t.lang.eq_ignore_ascii_case(lang))
+                .map(|t| t.id)
+        })
+    }
+
     /// Reset per-file fields while preserving process-wide runtime versions and user settings.
     pub(crate) fn reset_for_load(&mut self) {
         *self = Self {
@@ -300,25 +369,36 @@ impl MpvState {
     }
 }
 
-/// Validate an HTTPS playback stream URL and format `libmpv`'s `http-header-fields` list.
-pub(crate) fn stream_headers(stream: &MediaStreamDescriptor) -> Result<String, DesktopError> {
-    let rejected = || DesktopError::Mpv("invalid media endpoint or headers".into());
-    let url = Url::parse(&stream.stream_url).map_err(|_| rejected())?;
-    if url.scheme() != "https"
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+/// Validate a server-mediated `/media/` stream or asset URL against `server_origin`.
+///
+/// Rejects cross-origin URLs, non-`/media/` paths, `file://` URLs, credentials,
+/// path traversal, and plaintext HTTP targeting non-loopback hosts. Upstream
+/// provider headers are never accepted or forwarded.
+pub(crate) fn validate_relay_media_url(
+    server_origin: &str,
+    media_url: &str,
+) -> Result<String, DesktopError> {
+    let rejected = || DesktopError::Mpv("invalid server-mediated /media/ URL".into());
+    let resolved = resolve_media_url(server_origin, media_url).map_err(|_| rejected())?;
+    let parsed = Url::parse(&resolved).map_err(|_| rejected())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(rejected());
     }
-    let mut headers = Vec::new();
-    for (key, value) in &stream.required_headers {
-        let key = http::HeaderName::try_from(key).map_err(|_| rejected())?;
-        http::HeaderValue::try_from(value).map_err(|_| rejected())?;
-        let escaped = value.replace('\\', "\\\\").replace(',', "\\,");
-        headers.push(format!("{key}: {escaped}"));
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(parsed.host()) => {}
+        _ => return Err(rejected()),
     }
-    Ok(headers.join(","))
+    Ok(resolved)
+}
+
+fn is_loopback_host(host: Option<Host<&str>>) -> bool {
+    match host {
+        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -335,24 +415,88 @@ mod tests {
     }
 
     #[test]
-    fn rejects_local_streams_and_header_injection() {
-        let mut stream = MediaStreamDescriptor {
-            stream_url: "file:///tmp/test.mkv".into(),
-            ..Default::default()
-        };
-        assert!(stream_headers(&stream).is_err());
-        stream.stream_url = "https://cdn.example/film".into();
-        stream
-            .required_headers
-            .insert("x-version".into(), "one,two".into());
+    fn accepts_same_origin_media_relay_and_rejects_upstream_or_local_urls() {
+        let origin = "https://suyori.example.org";
         assert_eq!(
-            stream_headers(&stream).as_deref().ok(),
-            Some("x-version: one\\,two")
+            validate_relay_media_url(origin, "/media/streams/ticket-1").ok(),
+            Some("https://suyori.example.org/media/streams/ticket-1".to_owned())
         );
-        stream
-            .required_headers
-            .insert("x-extra".into(), "x\r\ny: 2".into());
-        assert!(stream_headers(&stream).is_err());
+        assert_eq!(
+            validate_relay_media_url(origin, "https://suyori.example.org/media/assets/sub.ass")
+                .ok(),
+            Some("https://suyori.example.org/media/assets/sub.ass".to_owned())
+        );
+        assert_eq!(
+            validate_relay_media_url("http://127.0.0.1:8080", "/media/streams/local-ticket").ok(),
+            Some("http://127.0.0.1:8080/media/streams/local-ticket".to_owned())
+        );
+
+        for rejected in [
+            "file:///tmp/test.mkv",
+            "https://cdn.example.org/media/streams/ticket-1",
+            "https://suyori.example.org/direct/film.mkv",
+            "http://suyori.example.org/media/streams/ticket-1",
+            "/media/../etc/passwd",
+        ] {
+            assert!(
+                validate_relay_media_url(origin, rejected).is_err(),
+                "expected rejection for {rejected}"
+            );
+        }
+        assert!(
+            validate_relay_media_url("http://remote.example.org", "/media/streams/ticket-1")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn continuation_captures_and_matches_selected_tracks() {
+        let mut state = MpvState {
+            position: Some(142.5),
+            subtitles: true,
+            tracks: vec![
+                MpvTrack {
+                    id: 1,
+                    kind: MpvTrackKind::Audio,
+                    title: "Japanese".to_owned(),
+                    lang: "jpn".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 2,
+                    kind: MpvTrackKind::Audio,
+                    title: "English".to_owned(),
+                    lang: "eng".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: true,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 1,
+                    kind: MpvTrackKind::Subtitle,
+                    title: "Signs & Songs".to_owned(),
+                    lang: "eng".to_owned(),
+                    codec: "ass".to_owned(),
+                    selected: true,
+                    external: false,
+                },
+            ],
+            ..MpvState::default()
+        };
+        let cont = state.active_continuation();
+        assert_eq!(cont.position_seconds, 142.5);
+        assert_eq!(cont.audio_language.as_deref(), Some("eng"));
+        assert_eq!(cont.subtitle_language.as_deref(), Some("eng"));
+        assert_eq!(cont.subtitle_track_id.as_deref(), Some("Signs & Songs"));
+        assert_eq!(state.find_matching_audio_track("ENG"), Some(2));
+        assert_eq!(
+            state.find_matching_subtitle_track(Some("eng"), Some("Signs & Songs")),
+            Some(1)
+        );
+        state.subtitles = false;
+        assert!(state.active_continuation().subtitle_language.is_none());
     }
 
     #[test]

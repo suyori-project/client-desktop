@@ -17,7 +17,7 @@ use suyori_contracts::suyori::plugin::v1::MediaStreamDescriptor;
 
 use super::abi::*;
 use super::mpv_loader::{MpvApi, c_string, checked, load_library};
-use super::state::{MpvState, OPTIONS, PROPERTIES, parse_track_list, stream_headers};
+use super::state::{MpvState, OPTIONS, PROPERTIES, parse_track_list, validate_relay_media_url};
 use crate::DesktopError;
 
 type Result<T> = std::result::Result<T, DesktopError>;
@@ -97,8 +97,10 @@ impl MpvClient {
             let code =
                 unsafe { (instance.api.set_option_string)(client, name.as_ptr(), option.as_ptr()) };
             if code == OPTION_NOT_FOUND
-                && value == "no"
-                && matches!(key, "load-scripts" | "ytdl" | "osc")
+                && matches!(
+                    key,
+                    "load-scripts" | "ytdl" | "osc" | "audio-fallback-to-null"
+                )
             {
                 continue;
             }
@@ -161,6 +163,24 @@ impl MpvClient {
         self.command(&["set", "tls-ca-file", file])
     }
 
+    /// Configure an optional temporary directory of external ASS fonts downloaded via `/media/`.
+    pub(crate) fn set_sub_fonts_dir(&self, dir: Option<&Path>) -> Result<()> {
+        let value = match dir {
+            Some(path) => path
+                .to_str()
+                .ok_or_else(|| DesktopError::Mpv("invalid font directory path".into()))?,
+            None => "",
+        };
+        let (name, option) = (c_string("sub-fonts-dir")?, c_string(value)?);
+        // SAFETY: `client` is live and both CStrings remain valid during the call.
+        let code =
+            unsafe { (self.api.set_option_string)(self.client, name.as_ptr(), option.as_ptr()) };
+        if code == OPTION_NOT_FOUND {
+            return Ok(());
+        }
+        checked(code, "sub-fonts-dir")
+    }
+
     /// Load a canonicalized local media file for playback.
     pub(crate) fn load_local(&self, path: &Path, state: &mut MpvState) -> Result<()> {
         self.poll(state)?;
@@ -178,24 +198,26 @@ impl MpvClient {
         self.command(&["loadfile", path_str, "replace"])
     }
 
-    /// Load a validated HTTPS media stream with headers and optional start offset.
+    /// Load a validated server-mediated `/media/` stream with zero upstream headers.
     pub(crate) fn load_stream(
         &self,
+        server_origin: &str,
         stream: &MediaStreamDescriptor,
         start_seconds: Option<f64>,
         state: &mut MpvState,
     ) -> Result<()> {
-        let headers = stream_headers(stream)?;
+        let resolved_url = validate_relay_media_url(server_origin, &stream.stream_url)?;
         self.poll(state)?;
         state.reset_for_load();
-        self.command(&["set", "http-header-fields", &headers])?;
+        // Server-mediated `/media/` relay uses signed opaque tickets; never forward upstream headers.
+        self.command(&["set", "http-header-fields", ""])?;
         if let Some(pos) = start_seconds.filter(|p| p.is_finite() && *p > 1.0) {
             self.command(&["set", "start", &format!("{pos:.2}")])?;
         } else {
             self.command(&["set", "start", "none"])?;
         }
         self.command(&["set", "pause", "no"])?;
-        self.command(&["loadfile", &stream.stream_url, "replace"])
+        self.command(&["loadfile", &resolved_url, "replace"])
     }
 
     /// Read a string property from `libmpv` and release its allocation via `mpv_free`.

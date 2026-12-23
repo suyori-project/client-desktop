@@ -27,6 +27,8 @@ use gpui::{
     WindowOptions, px, size,
 };
 
+use suyori_client_core::playback::PlaybackContinuation;
+
 use crate::DesktopError;
 use crate::app::{ActivePlaybackSession, PlaybackProgress};
 use crate::video::VideoSource;
@@ -105,29 +107,70 @@ pub fn verify_compositor(path: &Path) -> Result<serde_json::Value, DesktopError>
     }))
 }
 
-/// Verify a resolved HEVC + ASS fixture over HTTPS with the exact same zero-copy GPU
-/// loading path used by the interactive Cinema Player.
+/// Verify a resolved server-mediated `/media/` HEVC + ASS fixture with the exact same
+/// zero-copy GPU loading path used by the interactive Cinema Player.
 pub fn verify_stream(
     session: &ActivePlaybackSession,
     ca: Option<&Path>,
 ) -> Result<PlaybackProgress, DesktopError> {
+    let evidence = verify_relay_stream(session, None, ca)?;
+    Ok(PlaybackProgress {
+        position_seconds: evidence.position_seconds,
+        duration_seconds: evidence.duration_seconds,
+        paused: true,
+    })
+}
+
+/// Verify a resolved server-mediated `/media/` playback session with optional failover
+/// continuation in a real GPUI window, returning structured verification JSON evidence.
+pub fn verify_relay_session(
+    session: &ActivePlaybackSession,
+    continuation: Option<PlaybackContinuation>,
+    ca: Option<&Path>,
+) -> Result<serde_json::Value, DesktopError> {
+    let evidence = verify_relay_stream(session, continuation, ca)?;
+    Ok(serde_json::json!({
+        "seamless_scene_graph_verified": true,
+        "playback": evidence,
+    }))
+}
+
+/// Verify a resolved server-mediated `/media/` stream in a real GPUI window,
+/// including external `/media/` subtitles and fonts, returning full structured evidence.
+pub(crate) fn verify_relay_stream(
+    session: &ActivePlaybackSession,
+    continuation: Option<PlaybackContinuation>,
+    ca: Option<&Path>,
+) -> Result<crate::video::Evidence, DesktopError> {
     let stream = session
         .resolved
         .primary_stream
         .as_option()
         .cloned()
         .ok_or_else(|| DesktopError::InvalidState("missing primary stream".into()))?;
-    let evidence = run_compositor_probe(
+    let external_subtitles = session.external_subtitle_urls();
+    let font_urls = session.font_urls();
+    let font_dir = if font_urls.is_empty() {
+        None
+    } else {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(crate::video::stage_relay_fonts(
+            &session.server_origin,
+            &font_urls,
+            ca,
+        ))?
+    };
+    run_compositor_probe(
         VideoSource::Stream {
+            server_origin: session.server_origin.clone(),
             stream: Box::new(stream),
             start_seconds: None,
-            external_subtitles: Vec::new(),
+            external_subtitles,
+            font_dir,
+            continuation,
         },
         ca,
-    )?;
-    Ok(PlaybackProgress {
-        position_seconds: evidence.position_seconds,
-        duration_seconds: evidence.duration_seconds,
-        paused: true,
-    })
+    )
 }

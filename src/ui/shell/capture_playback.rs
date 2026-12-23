@@ -92,13 +92,14 @@ pub(super) fn populate_playback_fixtures(view: &mut RootView) {
     view.player_state.series_title = "Astral Horizon".to_owned();
     view.player_state.episode_subtitle = "Ep 6 · Beyond the Beacon".to_owned();
     view.player_state.session = Some(ActivePlaybackSession {
+        server_origin: "https://media.example.org".to_owned(),
         playback_session_id: "sess-019d94f2-8c20".to_owned(),
         profile_id: "prof-1".to_owned(),
         canonical_media_id: "m-1".to_owned(),
         canonical_episode_id: Some("m1-ep-6".to_owned()),
         resolved: ResolvePlaybackResponse {
             primary_stream: MessageField::some(MediaStreamDescriptor {
-                stream_url: "https://cdn.example.org/stream.mkv".to_owned(),
+                stream_url: "https://media.example.org/media/streams/demo-ticket".to_owned(),
                 ..Default::default()
             }),
             segments: vec![MediaSegment {
@@ -124,7 +125,7 @@ pub(super) fn populate_playback_fixtures(view: &mut RootView) {
             trace: MessageField::some(FallbackTrace {
                 trace_id: "tr-7f3a91c2".to_owned(),
                 selected_mode: EnumValue::from(DeliveryMode::DirectStream),
-                selected_source_plugin_id: "source_primary".to_owned(),
+                selected_source_plugin_id: "plugin-primary".to_owned(),
                 decisions: vec![FallbackDecision {
                     step: "direct_play_check".to_owned(),
                     outcome: "selected".to_owned(),

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px};
+use suyori_client_core::catalog::sync_conflict_display_name;
 use suyori_contracts::suyori::api::v1::SyncConflict;
 
 use crate::ui::format::conflict_field_label;
@@ -95,7 +96,7 @@ pub(crate) fn render_conflict_row(
     merge_btn: AnyElement,
 ) -> Div {
     let field_label = conflict_field_label(&conflict.field_name);
-    let tracker = format_tracker_name(&conflict.plugin_id);
+    let tracker = conflict_tracker_label(conflict);
 
     div()
         .w_full()
@@ -187,31 +188,32 @@ pub(crate) fn render_conflict_row(
         )
 }
 
-fn format_tracker_name(plugin_id: &str) -> String {
-    let trimmed = plugin_id
-        .trim_start_matches("tracker_")
-        .trim_start_matches("tracker-")
-        .trim_start_matches("plugin_")
-        .trim_start_matches("plugin-");
-    match trimmed.to_ascii_lowercase().as_str() {
-        "anilist" => "AniList".to_owned(),
-        "mal" | "myanimelist" => "MyAnimeList".to_owned(),
-        "trakt" => "Trakt".to_owned(),
-        "simkl" => "SIMKL".to_owned(),
-        "kitsu" => "Kitsu".to_owned(),
-        "anidb" => "AniDB".to_owned(),
-        "" => "Tracker".to_owned(),
-        other => other
-            .split(['_', '-'])
-            .filter(|p| !p.is_empty())
-            .map(|p| {
-                let mut chars = p.chars();
-                match chars.next() {
-                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                    None => String::new(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
+fn conflict_tracker_label(conflict: &SyncConflict) -> &str {
+    let name = sync_conflict_display_name(conflict);
+    if name.is_empty() { "Tracker" } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uses_server_plugin_display_name_with_generic_fallback() {
+        let with_display = SyncConflict {
+            plugin_id: "custom_plugin_alpha".to_owned(),
+            plugin_display_name: "Example Tracker".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(conflict_tracker_label(&with_display), "Example Tracker");
+
+        let with_id_only = SyncConflict {
+            plugin_id: "custom_plugin_alpha".to_owned(),
+            plugin_display_name: "   ".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(conflict_tracker_label(&with_id_only), "custom_plugin_alpha");
+
+        let empty = SyncConflict::default();
+        assert_eq!(conflict_tracker_label(&empty), "Tracker");
     }
 }

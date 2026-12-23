@@ -1,4 +1,4 @@
-//! Precision Cinema Player scrub timeline with chapter breaks, amber AniSkip
+//! Precision Cinema Player scrub timeline with chapter breaks, amber skip-segment
 //! intro/outro markers (rendered above played fill), and cropped `176×99` Trickplay previews.
 
 #![forbid(unsafe_code)]
@@ -64,7 +64,7 @@ pub(crate) fn chapter_at(chapters: &[ChapterMark], seconds: f64) -> Option<&str>
         .filter(|t| !t.is_empty())
 }
 
-/// Render the full-width precision scrub timeline with chapter breaks, amber AniSkip
+/// Render the full-width precision scrub timeline with chapter breaks, amber skip
 /// segments layered above played fill, and optional floating `176×99` Trickplay preview.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_player_timeline(
@@ -112,7 +112,7 @@ pub(crate) fn render_player_timeline(
                 .bg(THEME.player_progress_fill),
         );
 
-    // AniSkip segments layered ABOVE played progress so they remain visible when scrubbed past.
+    // Skip segments layered ABOVE played progress so they remain visible when scrubbed past.
     for seg in segments {
         if seg.end_seconds > seg.start_seconds {
             let start_x = ((seg.start_seconds / safe_dur).clamp(0.0, 1.0) as f32) * track_w;

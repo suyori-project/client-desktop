@@ -95,8 +95,8 @@ impl ProbeView {
         };
 
         let action = {
-            let player = self.player.borrow();
-            self.probe.step(&player, image)
+            let mut player = self.player.borrow_mut();
+            self.probe.step(&mut player, image)
         };
         match action {
             Ok(ProbeAction::Continue) => {}

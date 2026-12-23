@@ -337,7 +337,8 @@ pub(super) fn populate_demo_state(view: &mut RootView) {
     view.library.conflicts = vec![SyncConflict {
         conflict_id: "conf-1".to_owned(),
         media: m1.r#ref.clone(),
-        plugin_id: "tracker_anilist".to_owned(),
+        plugin_id: "tracker_primary".to_owned(),
+        plugin_display_name: "Primary Tracker".to_owned(),
         field_name: "progress_count".to_owned(),
         local_value: "6 episodes".to_owned(),
         remote_value: "5 episodes".to_owned(),

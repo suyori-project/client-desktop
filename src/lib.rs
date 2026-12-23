@@ -13,4 +13,4 @@ mod ui;
 mod video;
 
 pub use error::DesktopError;
-pub use ui::{Settings, run, verify_compositor, verify_stream};
+pub use ui::{Settings, run, verify_compositor, verify_relay_session, verify_stream};

@@ -2,15 +2,18 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use suyori_client_core::playback::StreamChoice;
+use tempfile::TempDir;
 use time::OffsetDateTime;
 
 use super::worker::AccountWorker;
 use super::worker_types::{WorkerReply, WorkerRequest, parse_authorization_url};
 use crate::DesktopError;
 use crate::app::{ActivePlaybackSession, LoopbackCallbackListener, PlaybackResolution};
+use crate::video::stage_relay_fonts;
 
 impl AccountWorker {
     pub(super) async fn handle_playback_and_settings(
@@ -52,9 +55,12 @@ impl AccountWorker {
                     .api
                     .resolve_with_choice(media_id, episode_id, choice, false)
                     .await?;
+                let font_dir = self.stage_fonts_for(&resolution).await?;
                 Ok(Some(WorkerReply::PlaybackResolved {
                     resolution,
                     start_seconds,
+                    continuation: None,
+                    font_dir,
                     is_failover: false,
                 }))
             }
@@ -65,22 +71,37 @@ impl AccountWorker {
             } => {
                 self.refresh().await?;
                 let resolution = self.api.poll_cache_progress(media_id, episode_id).await?;
+                let font_dir = self.stage_fonts_for(&resolution).await?;
                 Ok(Some(WorkerReply::PlaybackResolved {
                     resolution,
                     start_seconds,
+                    continuation: None,
+                    font_dir,
                     is_failover: false,
                 }))
             }
             WorkerRequest::Failover {
                 reason,
-                resume_seconds,
+                continuation,
             } => {
                 self.refresh().await?;
+                if let Some(cont) = continuation.as_ref() {
+                    self.api.record_playback_continuation(cont);
+                }
                 let session: ActivePlaybackSession =
                     self.api.failover_active_playback(reason).await?.clone();
+                let saved = self.api.playback_continuation().or(continuation);
+                let start_seconds = saved
+                    .as_ref()
+                    .map(|c| c.position_seconds)
+                    .filter(|p| *p > 1.0);
+                let resolution = PlaybackResolution::Ready(Box::new(session));
+                let font_dir = self.stage_fonts_for(&resolution).await?;
                 Ok(Some(WorkerReply::PlaybackResolved {
-                    resolution: PlaybackResolution::Ready(Box::new(session)),
-                    start_seconds: resume_seconds,
+                    resolution,
+                    start_seconds,
+                    continuation: saved,
+                    font_dir,
                     is_failover: true,
                 }))
             }
@@ -206,6 +227,17 @@ impl AccountWorker {
             }
             _ => Ok(None),
         }
+    }
+
+    async fn stage_fonts_for(
+        &self,
+        resolution: &PlaybackResolution,
+    ) -> Result<Option<Arc<TempDir>>, DesktopError> {
+        let PlaybackResolution::Ready(session) = resolution else {
+            return Ok(None);
+        };
+        let urls = session.font_urls();
+        stage_relay_fonts(&session.server_origin, &urls, self.ca_file.as_deref()).await
     }
 
     fn profiles_reply(&self) -> WorkerReply {

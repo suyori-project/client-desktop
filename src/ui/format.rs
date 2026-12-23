@@ -202,10 +202,10 @@ pub(crate) fn relation_label(kind: RelationType) -> &'static str {
 }
 
 /// Plain-language delivery mode label (used inside Stats for Nerds).
+#[allow(deprecated)]
 pub(crate) fn delivery_mode_label(mode: DeliveryMode) -> &'static str {
     match mode {
-        DeliveryMode::DirectRedirect => "Direct Redirect",
-        DeliveryMode::DirectStream => "Direct Stream",
+        DeliveryMode::DirectRedirect | DeliveryMode::DirectStream => "Direct Stream",
         DeliveryMode::LosslessRemux => "Lossless Remux",
         DeliveryMode::AudioTranscode => "Audio Transcode",
         DeliveryMode::VideoTranscode => "Video Transcode",

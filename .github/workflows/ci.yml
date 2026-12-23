@@ -30,6 +30,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Enforce provider-agnosticism
+        run: cargo test --workspace --locked --test provider_agnosticism
       - name: License and advisory check (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@v2
 
@@ -74,6 +76,11 @@ jobs:
               and .playback.styled_subtitle_pixels > 80
             ' "$RUNNER_TEMP/gpui-$attempt.json" > /dev/null
           done
+      - name: Verify real libmpv playback over /media/ relay (seek, tracks, ASS/fonts, revocation failover, zero upstream hits)
+        env:
+          SUYORI_WAYLAND_COMPOSITOR: labwc
+        run: |
+          bash tests/media/wayland.sh cargo test --locked --test media_relay_playback real_libmpv_plays_hevc_ass_multi_audio_over_media_relay -- --ignored --nocapture
       - name: Reject missing subtitles
         env:
           SUYORI_WAYLAND_COMPOSITOR: labwc
@@ -115,6 +122,11 @@ jobs:
             and .playback.overlay_alpha_blended_moving_pixels > 40
             and .playback.styled_subtitle_pixels > 80
           ' target/gpui-windows.json > /dev/null
+      - name: Verify real libmpv playback over /media/ relay (seek, tracks, ASS/fonts, revocation failover, zero upstream hits)
+        env:
+          SUYORI_WAYLAND_COMPOSITOR: labwc
+        run: |
+          bash tests/media/wayland.sh cargo test --locked --test media_relay_playback real_libmpv_plays_hevc_ass_multi_audio_over_media_relay -- --ignored --nocapture
       - name: Reject missing subtitles
         shell: bash
         run: |

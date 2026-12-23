@@ -232,10 +232,19 @@ impl RootView {
             WorkerReply::PlaybackResolved {
                 resolution,
                 start_seconds,
+                continuation,
+                font_dir,
                 is_failover,
             } => match resolution {
                 PlaybackResolution::Ready(session) => {
-                    self.start_video_session(*session, start_seconds, is_failover, cx);
+                    self.start_video_session(
+                        *session,
+                        start_seconds,
+                        continuation,
+                        font_dir,
+                        is_failover,
+                        cx,
+                    );
                 }
                 PlaybackResolution::Acquiring { progress, .. } => {
                     let delay = u64::from(progress.retry_after_seconds.max(2));
@@ -308,6 +317,7 @@ impl RootView {
                     self.selector.acquiring_option_id = None;
                     self.selector.cache_progress = None;
                     if self.route == Route::Player {
+                        let _ = self.video_player.borrow_mut().stop();
                         self.player_state.recovery_error = Some(message);
                     } else {
                         self.show_toast(message, true);
