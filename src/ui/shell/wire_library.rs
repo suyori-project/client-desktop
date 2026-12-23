@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Instant;
+
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use suyori_contracts::suyori::common::v1::{ConflictPolicy, MediaDomain};
 
@@ -23,12 +25,25 @@ use crate::ui::views::settings_modal::SettingsTab;
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
-    pub(crate) fn load_library(&mut self) {
-        self.library.loading = true;
+    pub(crate) fn load_library(&mut self, cx: &mut Context<Self>) {
+        if self.library.items.is_empty()
+            && let Some(pid) = self.active_profile_id.as_deref()
+            && let Some(cached) = self
+                .profile_caches
+                .for_profile(pid)
+                .and_then(|c| c.library_items.clone())
+        {
+            self.library.items = cached;
+        }
+        let seq = self.library.load.begin(Instant::now());
         self.library.error = None;
+        if self.library.items.is_empty() {
+            self.schedule_skeleton_reveal(cx);
+        }
         self.send(WorkerRequest::ListLibrary {
             domain: None,
             statuses: Vec::new(),
+            seq,
         });
         self.send(WorkerRequest::ListConflicts);
     }
@@ -123,7 +138,11 @@ impl RootView {
             .cloned()
             .collect();
 
-        let empty_state = if visible.is_empty() && !self.library.loading {
+        let show_skeleton = self
+            .library
+            .load
+            .should_show_skeleton(!self.library.items.is_empty(), Instant::now());
+        let empty_state = if visible.is_empty() && !self.library.load.is_in_flight() {
             if self.library.items.is_empty() {
                 Some(
                     div()
@@ -198,7 +217,7 @@ impl RootView {
         let err_el = self.library.error.clone().map(|msg| {
             let retry = secondary_pill("lib-retry", "Retry", None)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.load_library();
+                    this.load_library(cx);
                     cx.notify();
                 }))
                 .into_any_element();
@@ -206,7 +225,7 @@ impl RootView {
         });
 
         render_library_view(
-            &self.library,
+            show_skeleton,
             filter_input,
             sort_btn,
             conflict_pill,

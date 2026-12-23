@@ -20,7 +20,7 @@ use super::Settings;
 use super::progress::Progress;
 pub(crate) use super::worker_types::{WorkerReply, WorkerRequest};
 use super::worker_types::{
-    friendly_connect_error, friendly_error, parse_authorization_url, request_context,
+    friendly_connect_error, friendly_error, parse_authorization_url, request_context, request_seq,
 };
 use crate::DesktopError;
 use crate::app::{
@@ -54,6 +54,7 @@ impl WorkerConnection {
                 send(WorkerReply::Error {
                     context: "connect",
                     message: friendly_connect_error(&err),
+                    seq: 0,
                 });
             }
         });
@@ -102,6 +103,7 @@ async fn worker_loop(
 
     while let Some(req) = requests.recv().await {
         let ctx = request_context(&req);
+        let seq = request_seq(&req);
         let is_login = matches!(req, WorkerRequest::Login(_));
         match worker.handle(req, send).await {
             Ok(Some(reply)) => send(reply),
@@ -113,6 +115,7 @@ async fn worker_loop(
                 send(WorkerReply::Error {
                     context: ctx,
                     message: friendly_error(ctx, &err),
+                    seq,
                 });
             }
         }
@@ -191,48 +194,86 @@ impl AccountWorker {
                     Ok(Some(self.finish_auth(send).await?))
                 }
             },
-            WorkerRequest::SelectProfile(id) => {
-                self.api.select_profile(id)?;
+            WorkerRequest::SelectProfile { profile_id, seq } => {
+                self.api.select_profile(profile_id.clone())?;
                 self.refresh().await?;
                 let shelves = self.api.load_shelves("home", 24).await?;
                 if let Ok(conflicts) = self.api.list_sync_conflicts().await {
-                    send(WorkerReply::Conflicts(conflicts));
+                    send(WorkerReply::Conflicts {
+                        profile_id: profile_id.clone(),
+                        conflicts,
+                    });
                 }
                 Ok(Some(WorkerReply::Shelves {
+                    profile_id,
                     placement: "home",
                     shelves,
+                    seq,
                 }))
             }
-            WorkerRequest::LoadPlacement(placement) => {
+            WorkerRequest::LoadPlacement { placement, seq } => {
                 self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
                 let shelves = self.api.load_shelves(placement, 24).await?;
-                Ok(Some(WorkerReply::Shelves { placement, shelves }))
+                Ok(Some(WorkerReply::Shelves {
+                    profile_id,
+                    placement,
+                    shelves,
+                    seq,
+                }))
             }
-            WorkerRequest::Search { query, domain } => {
+            WorkerRequest::Search { query, domain, seq } => {
                 self.refresh().await?;
                 let resp = self
                     .api
                     .search_media(query, domain, 48, String::new())
                     .await?;
-                Ok(Some(WorkerReply::SearchResults(resp)))
+                Ok(Some(WorkerReply::SearchResults { resp, seq }))
             }
-            WorkerRequest::GetMedia(id) => {
+            WorkerRequest::GetMedia { media_id, seq } => {
                 self.refresh().await?;
-                let details = self.api.get_media(id).await?;
-                Ok(Some(WorkerReply::MediaDetails(Box::new(details))))
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let details = self.api.get_media(media_id.clone()).await?;
+                Ok(Some(WorkerReply::MediaDetails {
+                    profile_id,
+                    media_id,
+                    details: Box::new(details),
+                    seq,
+                }))
             }
-            WorkerRequest::GetAiringSchedule { start, end, domain } => {
+            WorkerRequest::GetAiringSchedule {
+                start,
+                end,
+                domain,
+                cache_key,
+                seq,
+            } => {
                 self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
                 let resp = self.api.get_airing_schedule(start, end, domain).await?;
-                Ok(Some(WorkerReply::AiringSchedule(resp)))
+                Ok(Some(WorkerReply::AiringSchedule {
+                    profile_id,
+                    cache_key,
+                    resp,
+                    seq,
+                }))
             }
-            WorkerRequest::ListLibrary { domain, statuses } => {
+            WorkerRequest::ListLibrary {
+                domain,
+                statuses,
+                seq,
+            } => {
                 self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
                 let resp = self
                     .api
                     .list_library_entries(domain, statuses, 120, String::new())
                     .await?;
-                Ok(Some(WorkerReply::LibraryEntries(resp)))
+                Ok(Some(WorkerReply::LibraryEntries {
+                    profile_id,
+                    resp,
+                    seq,
+                }))
             }
             WorkerRequest::EditLibrary(input) => {
                 self.refresh().await?;
@@ -258,26 +299,34 @@ impl AccountWorker {
             }
             WorkerRequest::ListConflicts => {
                 self.refresh().await?;
-                Ok(Some(WorkerReply::Conflicts(
-                    self.api.list_sync_conflicts().await?,
-                )))
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                Ok(Some(WorkerReply::Conflicts {
+                    profile_id,
+                    conflicts: self.api.list_sync_conflicts().await?,
+                }))
             }
             WorkerRequest::ResolveConflict {
                 conflict_id,
                 policy,
             } => {
                 self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
                 let entry = self.api.resolve_sync_conflict(conflict_id, policy).await?;
                 send(WorkerReply::LibraryUpdated(Box::new(entry)));
-                Ok(Some(WorkerReply::Conflicts(
-                    self.api.list_sync_conflicts().await?,
-                )))
+                Ok(Some(WorkerReply::Conflicts {
+                    profile_id,
+                    conflicts: self.api.list_sync_conflicts().await?,
+                }))
             }
             WorkerRequest::TriggerSync => {
                 self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
                 let summary = self.api.trigger_library_sync().await?;
                 if let Ok(conflicts) = self.api.list_sync_conflicts().await {
-                    send(WorkerReply::Conflicts(conflicts));
+                    send(WorkerReply::Conflicts {
+                        profile_id,
+                        conflicts,
+                    });
                 }
                 Ok(Some(WorkerReply::SyncCompleted(summary)))
             }

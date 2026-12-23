@@ -1,22 +1,24 @@
-//! High-density translucent Stream Version Selector modal (`760px`) powered by
+//! High-density dark frosted Stream Version Selector sheet (`760px`) powered by
 //! read-only `ListPlaybackOptions`.
 //!
-//! Includes `Resume from ... | From the start` toggle, discriminating Quick Filters,
-//! 4-tier scannable `StreamRow` (vector icons only, zero emoji, subordinate monospace
-//! filename), `acquisition_allowed` guardrail, and non-blocking `Cache & Play` progress.
+//! Features a crisp sticky header (title, episode code, version count, well-spaced
+//! Refresh + Close buttons — zero clipped header artwork banner), `Resume | From the start`
+//! toggle, discriminating Quick Filters, 4-tier scannable `StreamRow`, `acquisition_allowed`
+//! guardrail, and non-blocking `Cache & Play` progress.
 
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
+use std::time::Instant;
 
 use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::RankedStreamOption;
 use suyori_contracts::suyori::common::v1::{CacheProgress, DeliveryMode, HdrProfile};
 use suyori_contracts::suyori::plugin::v1::AvailabilityState;
 
-use crate::ui::components::action_pill::{artwork_image, modal_shell, skeleton_box};
-use crate::ui::image_cache::ImageCache;
-use crate::ui::theme::{THEME, scrim_hero_bottom, tabular_nums};
+use crate::ui::components::action_pill::{frosted_modal_shell, skeleton_box};
+use crate::ui::stability::DeferredLoad;
+use crate::ui::theme::{THEME, tabular_nums};
 
 /// Quick filter toggles shown only when >=1 option matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,17 +93,17 @@ impl StreamQuickFilter {
 #[derive(Clone, Default)]
 pub(crate) struct StreamSelectorState {
     pub open: bool,
+    pub opened_at: Option<Instant>,
     pub canonical_media_id: String,
     pub canonical_episode_id: Option<String>,
     pub title: String,
     pub subtitle: String,
-    pub backdrop_url: Option<String>,
     pub resume_seconds: Option<f64>,
     pub start_from_beginning: bool,
     pub active_option_id: Option<String>,
     pub options: Vec<RankedStreamOption>,
     pub active_filters: HashSet<StreamQuickFilter>,
-    pub loading: bool,
+    pub load: DeferredLoad,
     pub error: Option<String>,
     pub acquiring_option_id: Option<String>,
     pub cache_progress: Option<CacheProgress>,
@@ -165,11 +167,12 @@ pub(crate) fn is_cached_or_direct(opt: &RankedStreamOption) -> bool {
     )
 }
 
-/// Render the centered `760px` translucent Stream Selector modal.
+/// Render the centered `760px` dark frosted Stream Selector sheet with crisp sticky header.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_stream_selector_modal(
     state: &StreamSelectorState,
-    cache: &ImageCache,
+    show_skeleton: bool,
+    modal_opacity: f32,
     refresh_btn: AnyElement,
     close_btn: AnyElement,
     resume_toggle: Option<AnyElement>,
@@ -178,85 +181,86 @@ pub(crate) fn render_stream_selector_modal(
     empty_or_error: Option<AnyElement>,
 ) -> gpui::Stateful<Div> {
     let total_permitted = state.permitted_options().len();
-    let count_label = if total_permitted == 1 {
+    let count_label = if show_skeleton && total_permitted == 0 {
+        "Finding versions…".to_owned()
+    } else if total_permitted == 1 {
         "1 version".to_owned()
     } else {
         format!("{total_permitted} versions")
     };
-    let sub_line = if state.subtitle.is_empty() {
-        count_label
-    } else {
-        format!("{} · {count_label}", state.subtitle)
-    };
+    let mut sub_parts = Vec::new();
+    if !state.subtitle.is_empty() {
+        sub_parts.push(state.subtitle.clone());
+    }
+    if total_permitted > 0 || !state.load.is_in_flight() {
+        sub_parts.push(count_label);
+    }
+    if state.load.is_in_flight() && total_permitted > 0 {
+        sub_parts.push("Refreshing…".to_owned());
+    }
+    let sub_line = sub_parts.join(" · ");
 
     let header = div()
+        .id("stream-selector-sticky-header")
         .w_full()
-        .relative()
-        .overflow_hidden()
         .px(px(24.0))
-        .pt(px(20.0))
-        .pb(px(14.0))
-        .when_some(state.backdrop_url.as_deref(), |d, url| {
-            d.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .opacity(0.18)
-                    .child(artwork_image(cache, Some(url), None)),
-            )
-            .child(div().absolute().inset_0().bg(scrim_hero_bottom()))
-        })
+        .py(px(18.0))
+        .border_b_1()
+        .border_color(THEME.border_subtle)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
         .child(
             div()
-                .relative()
-                .w_full()
+                .flex_1()
+                .min_w(px(0.0))
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(12.0))
+                .flex_col()
+                .gap(px(3.0))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .text_size(px(18.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(THEME.text_primary)
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .child(state.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_features(tabular_nums())
-                                .text_color(THEME.text_secondary)
-                                .child(sub_line),
-                        ),
+                        .text_size(px(18.0))
+                        .line_height(px(24.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(THEME.text_primary)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(state.title.clone()),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(refresh_btn)
-                        .child(close_btn),
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .font_features(tabular_nums())
+                        .text_color(THEME.text_secondary)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(sub_line),
                 ),
+        )
+        .child(
+            div()
+                .id("stream-selector-header-actions")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(refresh_btn)
+                .child(close_btn),
         );
 
-    let list_body: AnyElement = if state.loading {
+    let list_body: AnyElement = if show_skeleton {
         div()
             .px(px(24.0))
+            .pt(px(14.0))
             .pb(px(20.0))
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .children((0..4).map(|_| skeleton_box(712.0, 96.0)))
+            .children((0..4).map(|_| skeleton_box(712.0, 102.0)))
             .into_any_element()
     } else if let Some(msg) = empty_or_error {
         div()
@@ -268,12 +272,16 @@ pub(crate) fn render_stream_selector_modal(
             .gap(px(12.0))
             .child(msg)
             .into_any_element()
+    } else if rows.is_empty() && state.load.is_in_flight() {
+        // Fast load (< 150ms): reserve calm modal body height without flashing skeletons.
+        div().h(px(320.0)).into_any_element()
     } else {
         div()
             .id("stream-selector-list")
             .max_h(px(480.0))
             .overflow_y_scroll()
             .px(px(24.0))
+            .pt(px(14.0))
             .pb(px(20.0))
             .flex()
             .flex_col()
@@ -282,22 +290,17 @@ pub(crate) fn render_stream_selector_modal(
             .into_any_element()
     };
 
-    let mut content = div()
-        .w_full()
-        .bg(THEME.surface_frosted)
-        .flex()
-        .flex_col()
-        .child(header);
+    let mut content = div().w_full().flex().flex_col().child(header);
 
     if let Some(toggle) = resume_toggle {
-        content = content.child(div().px(px(24.0)).pb(px(12.0)).child(toggle));
+        content = content.child(div().px(px(24.0)).pt(px(14.0)).child(toggle));
     }
 
     if !filter_chips.is_empty() {
         content = content.child(
             div()
                 .px(px(24.0))
-                .pb(px(12.0))
+                .pt(px(12.0))
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -307,7 +310,7 @@ pub(crate) fn render_stream_selector_modal(
     }
 
     content = content.child(list_body);
-    modal_shell(760.0, content.into_any_element())
+    frosted_modal_shell(760.0, modal_opacity, content.into_any_element())
 }
 
 pub(crate) use super::stream_row::{

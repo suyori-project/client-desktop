@@ -30,6 +30,7 @@ pub(crate) struct SuyoriTheme {
     pub surface_interactive: Rgba,
     pub surface_interactive_hover: Rgba,
     pub surface_frosted: Rgba,
+    pub surface_frosted_modal: Rgba,
     pub artwork_fallback: Rgba,
     // Borders
     pub border_subtle: Rgba,
@@ -95,6 +96,7 @@ pub(crate) const THEME: SuyoriTheme = SuyoriTheme {
     surface_interactive: rgba_const(0x1F1F_26FF),
     surface_interactive_hover: rgba_const(0x2828_32FF),
     surface_frosted: rgba_const(0x1212_16CC),
+    surface_frosted_modal: rgba_const(0x1212_16ED),
     artwork_fallback: rgba_const(0x1515_1AFF),
     border_subtle: rgba_const(0xFFFF_FF14),
     border_default: rgba_const(0xFFFF_FF24),
@@ -179,7 +181,7 @@ pub(crate) const THEME: SuyoriTheme = SuyoriTheme {
         fg: rgba_const(0xD4D4_D8FF),
         border: rgba_const(0xFFFF_FF1F),
     },
-    modal_backdrop: rgba_const(0x0909_0BBD),
+    modal_backdrop: rgba_const(0x0909_0BD6),
 };
 
 /// Navigation rail width from `layout.navigation.railWidthPx`.

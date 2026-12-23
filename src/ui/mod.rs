@@ -12,6 +12,7 @@ pub(crate) mod player;
 pub(crate) mod probe_view;
 pub(crate) mod progress;
 pub(crate) mod shell;
+pub(crate) mod stability;
 pub(crate) mod theme;
 pub(crate) mod views;
 pub(crate) mod worker;

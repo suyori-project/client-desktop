@@ -41,8 +41,8 @@ pub(crate) fn format_stream_specs(opt: &RankedStreamOption) -> String {
     let mut parts = Vec::new();
     if let Some(tier) = opt.source_tier.as_deref().filter(|s| !s.is_empty()) {
         parts.push(match tier.to_ascii_lowercase().as_str() {
-            "remux" => "BluRay REMUX".to_owned(),
-            "bluray" | "bdrip" => "Blu-ray".to_owned(),
+            // `StreamRow` already surfaces a dedicated `REMUX` badge pill above the spec line.
+            "remux" | "bluray" | "bdrip" => "Blu-ray".to_owned(),
             "web-dl" | "webdl" => "WEB-DL".to_owned(),
             "webrip" => "WEBRip".to_owned(),
             _ => tier.to_uppercase(),

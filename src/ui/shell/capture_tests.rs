@@ -16,12 +16,16 @@ use gpui::{
     prelude::*, px, size,
 };
 
+use suyori_contracts::buffa::EnumValue;
+use suyori_contracts::suyori::api::v1::StreamSelectionMode;
+
 use super::capture_fixtures::populate_demo_state;
 use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::ui::Settings;
 use crate::ui::icons::SuyoriAssets;
 use crate::ui::player::popovers::PlayerPopover;
+use crate::ui::stability::ScrollRouteKey;
 use crate::ui::views::calendar_view::CalendarMode;
 use crate::ui::views::detail::title_details::DetailPopover;
 use crate::video::{ProbeRendererMetrics, ProbeWaylandRendererFactory, VideoSource};
@@ -51,7 +55,13 @@ const SHOTS: &[ShotSpec] = &[
     shot("03b-calendar-month-1440x900", 1440.0, 900.0, false),
     shot("04-library-1440x900", 1440.0, 900.0, false),
     shot("04b-library-conflicts-1440x900", 1440.0, 900.0, false),
-    shot("05-title-details-1440x900", 1440.0, 900.0, false),
+    shot("05-title-details-autoplay-1440x900", 1440.0, 900.0, false),
+    shot(
+        "05a-title-details-always-choose-1440x900",
+        1440.0,
+        900.0,
+        false,
+    ),
     shot("05b-title-details-popover-1440x900", 1440.0, 900.0, false),
     shot("06-stream-selector-1440x900", 1440.0, 900.0, false),
     shot("07-player-hud-visible-1440x900", 1440.0, 900.0, true),
@@ -64,7 +74,13 @@ const SHOTS: &[ShotSpec] = &[
     shot("02b-discover-2560x1080", 2560.0, 1080.0, false),
     shot("03-calendar-2560x1080", 2560.0, 1080.0, false),
     shot("04-library-2560x1080", 2560.0, 1080.0, false),
-    shot("05-title-details-2560x1080", 2560.0, 1080.0, false),
+    shot("05-title-details-autoplay-2560x1080", 2560.0, 1080.0, false),
+    shot(
+        "05a-title-details-always-choose-2560x1080",
+        2560.0,
+        1080.0,
+        false,
+    ),
     shot("06-stream-selector-2560x1080", 2560.0, 1080.0, false),
     shot("07-player-hud-visible-2560x1080", 2560.0, 1080.0, true),
     shot("08-player-hud-hidden-2560x1080", 2560.0, 1080.0, true),
@@ -93,13 +109,20 @@ impl CaptureDriver {
         }
         self.root.update(cx, |view, cx| {
             view.selector.open = false;
+            view.selector.opened_at = None;
             view.settings_open = false;
             view.library.conflicts_drawer_open = false;
             view.detail.open_popover = None;
+            view.detail.open_episode_menu = None;
             view.player_state.stats_open = false;
             view.player_state.open_popover = None;
             view.player_state.wake_hud();
             view.auth_busy = false;
+            if let Some(p) = view.profiles.first_mut()
+                && let Some(prefs) = p.playback_preferences.as_option_mut()
+            {
+                prefs.stream_selection_mode = Some(EnumValue::from(StreamSelectionMode::AutoBest));
+            }
 
             if spec.name.starts_with("01-sign-in") {
                 view.route = Route::Auth;
@@ -118,6 +141,14 @@ impl CaptureDriver {
                 view.library.conflicts_drawer_open = true;
             } else if spec.name.starts_with("04-library") {
                 view.route = Route::Browse(NavDestination::Library);
+            } else if spec.name.starts_with("05a-title-details-always-choose") {
+                if let Some(p) = view.profiles.first_mut()
+                    && let Some(prefs) = p.playback_preferences.as_option_mut()
+                {
+                    prefs.stream_selection_mode =
+                        Some(EnumValue::from(StreamSelectionMode::AlwaysChoose));
+                }
+                view.route = Route::TitleDetails("m-1".to_owned());
             } else if spec.name.starts_with("05b-title-details-popover") {
                 view.route = Route::TitleDetails("m-1".to_owned());
                 view.detail.draft_progress = 5;
@@ -128,6 +159,7 @@ impl CaptureDriver {
             } else if spec.name.starts_with("06-stream-selector") {
                 view.route = Route::TitleDetails("m-1".to_owned());
                 view.selector.open = true;
+                view.selector.opened_at = None;
             } else if spec.name.starts_with("07b-player-settings") {
                 view.route = Route::Player;
                 view.player_state.wake_hud();
@@ -331,4 +363,148 @@ fn capture_gpui_screenshots() {
             path.display()
         );
     }
+}
+
+/// Real Wayland GPUI regression verifying `< 50ms` cached back-navigation with scroll
+/// restoration, zero skeleton flash on cached views, and out-of-order response safety.
+#[test]
+#[ignore = "requires headless Wayland compositor (labwc) and libmpv"]
+fn root_view_back_nav_scroll_restoration_and_out_of_order_stability() {
+    use std::time::Instant;
+    use suyori_contracts::buffa::MessageField;
+    use suyori_contracts::suyori::api::v1::{CanonicalMedia, GetMediaResponse};
+    use suyori_contracts::suyori::common::v1::{CanonicalRef, LocalizedText, MediaDomain};
+    use suyori_contracts::suyori::plugin::v1::MediaMetadata;
+
+    let metrics = ProbeRendererMetrics::default();
+    let factory =
+        gpui_platform::DynRendererFactory(Rc::new(ProbeWaylandRendererFactory::new(metrics)));
+    let passed = Rc::new(RefCell::new(false));
+    let passed_inner = passed.clone();
+
+    gpui::application()
+        .with_assets(SuyoriAssets)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::new(Point::default(), size(px(1440.0), px(900.0)));
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            };
+            options.renderer_factory = Some(factory.clone());
+            let _ = cx.open_window(options, move |window, cx| {
+                let settings = Settings {
+                    server_url: String::new(),
+                    client_id: "suyori-desktop-stability".to_owned(),
+                    ca_file: None,
+                    queue_file: None,
+                };
+                let root = cx.new(|cx| {
+                    let mut view = RootView::new(settings, cx).expect("RootView::new");
+                    populate_demo_state(&mut view);
+                    view.route = Route::Browse(NavDestination::Home);
+                    view
+                });
+                let root_for_frame = root.clone();
+                let passed_for_frame = passed_inner.clone();
+                window.on_next_frame(move |window, cx| {
+                    root_for_frame.update(cx, |view, cx| {
+                        // 1. Scroll Home to y = -360px, navigate to Title Details, then navigate back.
+                        let home_key = ScrollRouteKey::Browse(NavDestination::Home);
+                        let saved_offset = Point::new(px(0.0), px(-360.0));
+                        view.scroll_handle_for(&home_key).set_offset(saved_offset);
+
+                        // Seed detail cache for m-1 to verify instant (<50ms) open with zero skeleton.
+                        if let Some(d1) = view.detail.data.clone() {
+                            view.profile_caches
+                                .for_profile_mut("prof-1")
+                                .put_detail("m-1".to_owned(), d1);
+                        }
+                        let t_open = Instant::now();
+                        view.open_title_details("m-1".to_owned(), cx);
+                        assert!(t_open.elapsed().as_millis() < 50);
+                        assert!(view.detail.data.is_some());
+                        assert!(
+                            !view
+                                .detail
+                                .load
+                                .should_show_skeleton(view.detail.data.is_some(), Instant::now())
+                        );
+
+                        // 2. Out-of-order: open m-2 (seq B) after m-1 (seq A). Stale m-1 reply arrives late.
+                        let seq_a = view.detail.load.current_seq();
+                        view.open_title_details("m-2".to_owned(), cx);
+                        let seq_b = view.detail.load.current_seq();
+                        let mk_details = |id: &str, title: &str| GetMediaResponse {
+                            media: MessageField::some(CanonicalMedia {
+                                r#ref: MessageField::some(CanonicalRef {
+                                    canonical_id: id.to_owned(),
+                                    domain: EnumValue::from(MediaDomain::Anime),
+                                    ..Default::default()
+                                }),
+                                metadata: MessageField::some(MediaMetadata {
+                                    titles: vec![LocalizedText {
+                                        language: "en".to_owned(),
+                                        value: title.to_owned(),
+                                        ..Default::default()
+                                    }],
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        };
+                        // Fast B arrives first.
+                        view.apply_reply(
+                            crate::ui::worker::WorkerReply::MediaDetails {
+                                profile_id: "prof-1".to_owned(),
+                                media_id: "m-2".to_owned(),
+                                details: Box::new(mk_details("m-2", "Glass Harbor")),
+                                seq: seq_b,
+                            },
+                            cx,
+                        );
+                        // Delayed stale A arrives later — must NOT overwrite m-2!
+                        view.apply_reply(
+                            crate::ui::worker::WorkerReply::MediaDetails {
+                                profile_id: "prof-1".to_owned(),
+                                media_id: "m-1".to_owned(),
+                                details: Box::new(mk_details("m-1", "Stale Astral Horizon")),
+                                seq: seq_a,
+                            },
+                            cx,
+                        );
+                        assert_eq!(
+                            view.detail
+                                .data
+                                .as_ref()
+                                .map(|d| d.media.r#ref.canonical_id.as_str()),
+                            Some("m-2"),
+                            "stale out-of-order response must not overwrite active Title Details"
+                        );
+
+                        // 3. Instant back-navigation (< 50ms) restores Home scroll offset with zero skeleton.
+                        let t_back = Instant::now();
+                        view.go_back_to_browse(cx);
+                        assert!(t_back.elapsed().as_millis() < 50);
+                        assert_eq!(view.route, Route::Browse(NavDestination::Home));
+                        assert_eq!(view.scroll_handle_for(&home_key).offset(), saved_offset);
+                        assert!(!view.shelves_load.should_show_skeleton(
+                            view.shelves_by_placement.contains_key("home"),
+                            Instant::now(),
+                        ));
+
+                        *passed_for_frame.borrow_mut() = true;
+                        view.video_player.borrow_mut().shutdown();
+                    });
+                    window.remove_window();
+                    cx.quit();
+                });
+                root
+            });
+            cx.activate(true);
+        });
+    assert!(
+        *passed.borrow(),
+        "stability regression probe did not complete"
+    );
 }

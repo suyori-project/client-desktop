@@ -11,6 +11,7 @@ use suyori_contracts::suyori::common::v1::{MediaDomain, WatchStatus};
 use crate::ui::components::action_pill::{icon_button, skeleton_box};
 use crate::ui::format::pick_title;
 use crate::ui::icons::IconName;
+use crate::ui::stability::DeferredLoad;
 use crate::ui::theme::{THEME, tabular_nums};
 
 /// Five top-level Library status tabs (`Watching` includes `Rewatching`).
@@ -103,7 +104,7 @@ pub(crate) struct LibraryState {
     pub items: Vec<LibraryItem>,
     pub conflicts: Vec<SyncConflict>,
     pub conflicts_drawer_open: bool,
-    pub loading: bool,
+    pub load: DeferredLoad,
     pub syncing: bool,
     pub error: Option<String>,
 }
@@ -199,7 +200,7 @@ impl LibraryState {
 /// Render the Library header, status tabs, domain chips, and borderless poster grid.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_library_view(
-    state: &LibraryState,
+    show_skeleton: bool,
     filter_input: AnyElement,
     sort_btn: AnyElement,
     conflict_pill: Option<AnyElement>,
@@ -212,25 +213,35 @@ pub(crate) fn render_library_view(
     is_ultrawide: bool,
 ) -> Div {
     let pad_x = if is_ultrawide { 48.0 } else { 32.0 };
-    let poster_w = if is_ultrawide { 200.0 } else { 184.0 };
+    let poster_w: f32 = if is_ultrawide { 200.0 } else { 184.0 };
+    let poster_h = (poster_w * 1.5).round();
 
-    let mut right_tools = div()
+    let right_tools = div()
+        .id("library-header-tools")
         .flex()
         .items_center()
         .gap(px(10.0))
         .child(div().w(px(220.0)).child(filter_input))
-        .child(sort_btn);
-    if let Some(pill) = conflict_pill {
-        right_tools = right_tools.child(pill);
-    }
-    right_tools = right_tools.child(sync_btn);
+        .child(sort_btn)
+        .child(sync_btn);
 
-    let body: AnyElement = if state.loading {
+    let body: AnyElement = if show_skeleton {
         div()
             .flex()
             .flex_wrap()
-            .gap(px(16.0))
-            .children((0..12).map(|_| skeleton_box(poster_w, (poster_w * 1.5).round())))
+            .gap_x(px(16.0))
+            .gap_y(px(22.0))
+            .children((0..12).map(|_| {
+                div()
+                    .w(px(poster_w))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(skeleton_box(poster_w, poster_h))
+                    .child(skeleton_box(poster_w * 0.75, 16.0))
+                    .child(skeleton_box(poster_w * 0.5, 14.0))
+            }))
             .into_any_element()
     } else if let Some(empty) = empty_state {
         empty
@@ -244,6 +255,18 @@ pub(crate) fn render_library_view(
             .children(cards)
             .into_any_element()
     };
+
+    let mut left_header = div().flex().items_center().gap(px(12.0)).child(
+        div()
+            .text_size(px(24.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(THEME.text_primary)
+            .child("Library"),
+    );
+    // Keep late-arriving conflict pill in the left title group so right-side controls never shift.
+    if let Some(pill) = conflict_pill {
+        left_header = left_header.child(pill);
+    }
 
     let mut root = div()
         .w_full()
@@ -260,13 +283,7 @@ pub(crate) fn render_library_view(
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .text_size(px(24.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(THEME.text_primary)
-                        .child("Library"),
-                )
+                .child(left_header)
                 .child(right_tools),
         )
         .child(

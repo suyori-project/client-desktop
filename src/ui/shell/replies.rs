@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 
@@ -26,7 +26,7 @@ impl RootView {
         }
     }
 
-    fn apply_reply(&mut self, reply: WorkerReply, cx: &mut Context<Self>) {
+    pub(crate) fn apply_reply(&mut self, reply: WorkerReply, cx: &mut Context<Self>) {
         match reply {
             WorkerReply::Providers(providers) => {
                 self.auth_busy = false;
@@ -110,56 +110,129 @@ impl RootView {
                     let id = profiles[0].profile_id.clone();
                     self.active_profile_id = Some(id.clone());
                     self.route = Route::Browse(NavDestination::Home);
-                    self.shelves_loading = true;
-                    self.send(WorkerRequest::SelectProfile(id));
+                    let seq = self.shelves_load.begin(Instant::now());
+                    self.schedule_skeleton_reveal(cx);
+                    self.send(WorkerRequest::SelectProfile {
+                        profile_id: id,
+                        seq,
+                    });
                 } else {
                     self.auth_stage = AuthStage::ProfilePicker { profiles };
                 }
             }
-            WorkerReply::Shelves { placement, shelves } => {
-                self.shelves_loading = false;
-                self.shelves_error = None;
-                self.shelves_by_placement.insert(placement, shelves);
-                if self.route == Route::Auth {
-                    self.blur_all_fields();
-                    self.route = Route::Browse(NavDestination::Home);
+            WorkerReply::Shelves {
+                profile_id,
+                placement,
+                shelves,
+                seq,
+            } => {
+                if !profile_id.is_empty() {
+                    self.profile_caches
+                        .for_profile_mut(&profile_id)
+                        .shelves
+                        .insert(placement, shelves.clone());
+                }
+                let same_profile = profile_id.is_empty()
+                    || self.active_profile_id.as_deref() == Some(profile_id.as_str());
+                if same_profile {
+                    if self.shelves_load.finish(seq) {
+                        self.shelves_error = None;
+                    }
+                    self.shelves_by_placement.insert(placement, shelves);
+                    if self.route == Route::Auth {
+                        self.blur_all_fields();
+                        self.route = Route::Browse(NavDestination::Home);
+                    }
                 }
             }
-            WorkerReply::SearchResults(resp) => {
-                self.search_loading = false;
-                self.search_error = None;
-                self.search_results = resp.items;
-            }
-            WorkerReply::MediaDetails(details) => {
-                self.detail.loading = false;
-                self.detail.error = None;
-                if let Some(entry) = details.media.profile_entry.as_option() {
-                    self.detail.draft_score = entry.score_normalized.unwrap_or(80);
-                    self.detail.draft_progress = entry.progress_count;
-                    self.detail.draft_rewatch = entry.rewatch_count;
-                    self.notes_field.value = entry.notes.clone();
-                } else {
-                    self.notes_field.value.clear();
+            WorkerReply::SearchResults { resp, seq } => {
+                if self.search_load.finish(seq) {
+                    self.search_error = None;
+                    self.search_results = resp.items;
                 }
-                self.detail.data = Some(*details);
             }
-            WorkerReply::AiringSchedule(resp) => {
-                self.calendar.loading = false;
-                self.calendar.error = None;
-                self.calendar.entries = resp.entries;
+            WorkerReply::MediaDetails {
+                profile_id,
+                media_id,
+                details,
+                seq,
+            } => {
+                let details = *details;
+                if !profile_id.is_empty() {
+                    self.profile_caches
+                        .for_profile_mut(&profile_id)
+                        .put_detail(media_id.clone(), details.clone());
+                }
+                let same_profile = profile_id.is_empty()
+                    || self.active_profile_id.as_deref() == Some(profile_id.as_str());
+                let same_media = self.detail.active_media_id.as_deref() == Some(media_id.as_str());
+                if same_profile && same_media && self.detail.load.finish(seq) {
+                    self.detail.error = None;
+                    if let Some(entry) = details.media.profile_entry.as_option() {
+                        self.detail.draft_score = entry.score_normalized.unwrap_or(80);
+                        self.detail.draft_progress = entry.progress_count;
+                        self.detail.draft_rewatch = entry.rewatch_count;
+                        self.notes_field.value = entry.notes.clone();
+                    } else {
+                        self.notes_field.value.clear();
+                    }
+                    self.detail.data = Some(details);
+                }
             }
-            WorkerReply::LibraryEntries(resp) => {
-                self.library.loading = false;
-                self.library.error = None;
-                self.library.items = resp
+            WorkerReply::AiringSchedule {
+                profile_id,
+                cache_key,
+                resp,
+                seq,
+            } => {
+                if !profile_id.is_empty() {
+                    self.profile_caches
+                        .for_profile_mut(&profile_id)
+                        .calendar
+                        .insert(cache_key, resp.entries.clone());
+                }
+                let same_profile = profile_id.is_empty()
+                    || self.active_profile_id.as_deref() == Some(profile_id.as_str());
+                let cur_key = (
+                    self.calendar.week_offset,
+                    self.calendar.domain,
+                    self.calendar.mode,
+                );
+                if same_profile && cur_key == cache_key && self.calendar.load.finish(seq) {
+                    self.calendar.error = None;
+                    self.calendar.entries = resp.entries;
+                }
+            }
+            WorkerReply::LibraryEntries {
+                profile_id,
+                resp,
+                seq,
+            } => {
+                let items: Vec<LibraryItem> = resp
                     .entries
                     .into_iter()
                     .zip(resp.media)
                     .map(|(entry, media)| LibraryItem { entry, media })
                     .collect();
+                if !profile_id.is_empty() {
+                    self.profile_caches
+                        .for_profile_mut(&profile_id)
+                        .library_items = Some(items.clone());
+                }
+                let same_profile = profile_id.is_empty()
+                    || self.active_profile_id.as_deref() == Some(profile_id.as_str());
+                if same_profile && self.library.load.finish(seq) {
+                    self.library.error = None;
+                    self.library.items = items;
+                }
             }
             WorkerReply::LibraryUpdated(entry) => {
                 let entry = *entry;
+                if let Some(pid) = self.active_profile_id.clone() {
+                    self.profile_caches
+                        .for_profile_mut(&pid)
+                        .sync_library_entry(&entry);
+                }
                 self.library.upsert_entry(entry.clone());
                 if let Some(d) = &mut self.detail.data
                     && entry
@@ -186,6 +259,11 @@ impl RootView {
                 self.show_toast("Library updated", false);
             }
             WorkerReply::LibraryDeleted(media_id) => {
+                if let Some(pid) = self.active_profile_id.clone() {
+                    self.profile_caches
+                        .for_profile_mut(&pid)
+                        .remove_library_entry(&media_id);
+                }
                 self.library.remove_entry(&media_id);
                 if let Some(d) = &mut self.detail.data
                     && d.media.r#ref.canonical_id == media_id
@@ -204,27 +282,39 @@ impl RootView {
                 }
                 self.show_toast("Removed from library", false);
             }
-            WorkerReply::Conflicts(conflicts) => {
-                self.library.conflicts = conflicts;
-                if self.library.conflicts.is_empty() {
-                    self.library.conflicts_drawer_open = false;
+            WorkerReply::Conflicts {
+                profile_id,
+                conflicts,
+            } => {
+                if !profile_id.is_empty() {
+                    self.profile_caches.for_profile_mut(&profile_id).conflicts =
+                        Some(conflicts.clone());
+                }
+                let same_profile = profile_id.is_empty()
+                    || self.active_profile_id.as_deref() == Some(profile_id.as_str());
+                if same_profile {
+                    self.library.conflicts = conflicts;
+                    if self.library.conflicts.is_empty() {
+                        self.library.conflicts_drawer_open = false;
+                    }
                 }
             }
             WorkerReply::SyncCompleted(summary) => {
                 self.library.syncing = false;
                 let total = summary.imported_entries + summary.updated_entries;
                 self.show_toast(format!("Library synced · {total} updated"), false);
-                self.load_library();
+                self.load_library(cx);
             }
             WorkerReply::PlaybackOptions {
                 media_id,
                 episode_id,
                 response,
+                seq,
             } => {
                 if self.selector.canonical_media_id == media_id
                     && self.selector.canonical_episode_id == episode_id
+                    && self.selector.load.finish(seq)
                 {
-                    self.selector.loading = false;
                     self.selector.error = None;
                     self.selector.options = response.options;
                 }
@@ -284,34 +374,44 @@ impl RootView {
                 self.pending_queue_count = count;
             }
             WorkerReply::Toast(msg) => self.show_toast(msg, false),
-            WorkerReply::Error { context, message } => match context {
+            WorkerReply::Error {
+                context,
+                message,
+                seq,
+            } => match context {
                 "connect" | "auth" => {
                     self.auth_busy = false;
                     self.auth_error = Some(message);
                 }
                 "shelves" => {
-                    self.shelves_loading = false;
-                    self.shelves_error = Some(message);
+                    if self.shelves_load.finish(seq) {
+                        self.shelves_error = Some(message);
+                    }
                 }
                 "search" => {
-                    self.search_loading = false;
-                    self.search_error = Some(message);
+                    if self.search_load.finish(seq) {
+                        self.search_error = Some(message);
+                    }
                 }
                 "details" => {
-                    self.detail.loading = false;
-                    self.detail.error = Some(message);
+                    if self.detail.load.finish(seq) {
+                        self.detail.error = Some(message);
+                    }
                 }
                 "calendar" => {
-                    self.calendar.loading = false;
-                    self.calendar.error = Some(message);
+                    if self.calendar.load.finish(seq) {
+                        self.calendar.error = Some(message);
+                    }
                 }
                 "library" => {
-                    self.library.loading = false;
-                    self.library.error = Some(message);
+                    if self.library.load.finish(seq) {
+                        self.library.error = Some(message);
+                    }
                 }
                 "options" => {
-                    self.selector.loading = false;
-                    self.selector.error = Some(message);
+                    if self.selector.load.finish(seq) {
+                        self.selector.error = Some(message);
+                    }
                 }
                 "playback" => {
                     self.selector.acquiring_option_id = None;

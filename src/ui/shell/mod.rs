@@ -14,6 +14,8 @@ pub(crate) mod nav_rail;
 mod playback_flow;
 mod replies;
 pub(crate) mod root_view;
+#[cfg(test)]
+mod stability_tests;
 mod wire_auth;
 mod wire_calendar;
 mod wire_detail;

@@ -14,14 +14,16 @@ pub(crate) use super::detail_controls::{
     detail_popover_card, relation_card, score_pill_button, status_dropdown_pill,
 };
 
-use crate::ui::components::action_pill::{artwork_image, badge_pill};
+use crate::ui::components::action_pill::{artwork_image, badge_pill, skeleton_box};
 use crate::ui::format::{
     backdrop_url, format_media_kind, format_short_date, pick_subtitle, pick_synopsis, pick_title,
     poster_url, release_status_label,
 };
 use crate::ui::image_cache::ImageCache;
+use crate::ui::stability::DeferredLoad;
 use crate::ui::theme::{
-    RADIUS_MD, THEME, scrim_hero_bottom, scrim_hero_left, shadow_modal, tabular_nums,
+    RADIUS_FULL, RADIUS_LG, RADIUS_MD, THEME, scrim_hero_bottom, scrim_hero_left, shadow_modal,
+    tabular_nums,
 };
 
 /// Active inline popover state on Title Details.
@@ -35,8 +37,9 @@ pub(crate) enum DetailPopover {
 /// Interactive state for the Title Details screen.
 #[derive(Default)]
 pub(crate) struct TitleDetailState {
+    pub active_media_id: Option<String>,
     pub data: Option<GetMediaResponse>,
-    pub loading: bool,
+    pub load: DeferredLoad,
     pub error: Option<String>,
     pub synopsis_expanded: bool,
     pub selected_season: Option<u32>,
@@ -103,8 +106,110 @@ pub(crate) fn next_unwatched_episode(
         .or_else(|| details.episodes.first())
 }
 
+/// Exact-geometry loading skeleton for Title Details (hero, poster, actions, episode cards).
+pub(crate) fn render_detail_skeleton(is_ultrawide: bool) -> Div {
+    let hero_h = if is_ultrawide { 500.0 } else { 440.0 };
+    let pad_x = if is_ultrawide { 48.0 } else { 32.0 };
+    let poster_w: f32 = if is_ultrawide { 210.0 } else { 190.0 };
+    let poster_h = (poster_w * 1.5_f32).round();
+    let card_w = if is_ultrawide { 740.0 } else { 640.0 };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .w_full()
+                .min_h(px(hero_h))
+                .bg(THEME.canvas_subtle)
+                .pt(px(88.0))
+                .pb(px(28.0))
+                .px(px(pad_x))
+                .flex()
+                .items_end()
+                .gap(px(28.0))
+                .child(skeleton_box(poster_w, poster_h))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(skeleton_box(360.0, 40.0))
+                        .child(skeleton_box(280.0, 18.0))
+                        .child(skeleton_box(540.0, 62.0))
+                        .child(
+                            div()
+                                .pt(px(8.0))
+                                .flex()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(164.0))
+                                        .h(px(44.0))
+                                        .rounded(RADIUS_FULL)
+                                        .bg(THEME.surface_elevated),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(124.0))
+                                        .h(px(44.0))
+                                        .rounded(RADIUS_FULL)
+                                        .bg(THEME.surface_elevated),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(88.0))
+                                        .h(px(44.0))
+                                        .rounded(RADIUS_FULL)
+                                        .bg(THEME.surface_elevated),
+                                ),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .px(px(pad_x))
+                .pt(px(24.0))
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(skeleton_box(140.0, 24.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(16.0))
+                        .children((0..4).map(|_| {
+                            div()
+                                .w(px(card_w))
+                                .h(px(128.0))
+                                .p(px(10.0))
+                                .rounded(RADIUS_LG)
+                                .bg(THEME.surface_elevated)
+                                .flex()
+                                .items_start()
+                                .gap(px(14.0))
+                                .child(skeleton_box(192.0, 108.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.0))
+                                        .child(skeleton_box(220.0, 18.0))
+                                        .child(skeleton_box(120.0, 14.0))
+                                        .child(skeleton_box(320.0, 34.0)),
+                                )
+                        })),
+                ),
+        )
+}
+
 /// Render the Title Details hero, anchored `2:3` poster, metadata, inline controls,
-/// optional conflict banner, episode grid section, and Related Seasons rail.
+/// non-displacing conflict badge overlay, episode grid section, and Related Seasons rail.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_title_details(
     details: &GetMediaResponse,
@@ -113,7 +218,6 @@ pub(crate) fn render_title_details(
     is_ultrawide: bool,
     back_btn: AnyElement,
     primary_cta: AnyElement,
-    versions_cta: AnyElement,
     status_pill: AnyElement,
     score_pill: AnyElement,
     edit_btn: AnyElement,
@@ -195,6 +299,17 @@ pub(crate) fn render_title_details(
                     .left(px(pad_x))
                     .child(back_btn),
             )
+            // Non-displacing reserved overlay slot so late-arriving conflicts never shift controls.
+            .when_some(conflict_banner, |d, banner| {
+                d.child(
+                    div()
+                        .id("detail-conflict-slot")
+                        .absolute()
+                        .top(px(20.0))
+                        .right(px(pad_x))
+                        .child(banner),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -284,13 +399,13 @@ pub(crate) fn render_title_details(
                             })
                             .child(
                                 div()
+                                    .id("detail-hero-actions")
                                     .pt(px(12.0))
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
                                     .gap(px(10.0))
                                     .child(primary_cta)
-                                    .child(versions_cta)
                                     .child(status_pill)
                                     .child(score_pill)
                                     .child(edit_btn),
@@ -302,18 +417,6 @@ pub(crate) fn render_title_details(
             );
 
     let mut root = div().w_full().flex().flex_col().child(hero_band);
-
-    if let Some(banner) = conflict_banner {
-        root = root.child(
-            div()
-                .w_full()
-                .px(px(pad_x))
-                .pt(px(12.0))
-                .flex()
-                .items_start()
-                .child(banner),
-        );
-    }
 
     if let Some(ep_sec) = episodes_section {
         root = root.child(div().px(px(pad_x)).pt(px(24.0)).child(ep_sec));

@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Instant;
+
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 use super::root_view::{RootView, Route};
@@ -11,6 +13,7 @@ use crate::ui::player::stream_selector::{
     is_cached_or_direct, modal_backdrop_overlay, modal_header_icon, render_stream_row,
     render_stream_selector_modal, resume_label, resume_toggle_bar, stream_filter_chip,
 };
+use crate::ui::stability::{MODAL_FADE_DURATION, prefers_reduced_motion, transition_opacity};
 use crate::ui::theme::THEME;
 use crate::ui::views::settings_modal::segment_pill;
 use crate::ui::worker::WorkerRequest;
@@ -18,14 +21,30 @@ use crate::ui::worker::WorkerRequest;
 impl RootView {
     pub(super) fn render_stream_selector_overlay(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.selector.clone();
+        let now = Instant::now();
+        let show_skeleton = state
+            .load
+            .should_show_skeleton(!state.options.is_empty(), now);
+        let (modal_opacity, _) = transition_opacity(
+            state.opened_at,
+            MODAL_FADE_DURATION,
+            now,
+            prefers_reduced_motion(),
+        );
+
         let refresh_btn = modal_header_icon("ss-refresh", IconName::RefreshCw)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.selector.loading = true;
+                // Keep existing rows visible during background refresh; never flash skeletons.
+                let seq = this.selector.load.begin(Instant::now());
                 this.selector.error = None;
+                if this.selector.options.is_empty() {
+                    this.schedule_skeleton_reveal(cx);
+                }
                 this.send(WorkerRequest::ListPlaybackOptions {
                     media_id: this.selector.canonical_media_id.clone(),
                     episode_id: this.selector.canonical_episode_id.clone(),
                     bypass_cache: true,
+                    seq,
                 });
                 cx.notify();
             }))
@@ -109,12 +128,16 @@ impl RootView {
                     .child(
                         secondary_pill("ss-retry", "Retry", None).on_click(cx.listener(
                             |this, _, _, cx| {
-                                this.selector.loading = true;
+                                let seq = this.selector.load.begin(Instant::now());
                                 this.selector.error = None;
+                                if this.selector.options.is_empty() {
+                                    this.schedule_skeleton_reveal(cx);
+                                }
                                 this.send(WorkerRequest::ListPlaybackOptions {
                                     media_id: this.selector.canonical_media_id.clone(),
                                     episode_id: this.selector.canonical_episode_id.clone(),
                                     bypass_cache: true,
+                                    seq,
                                 });
                                 cx.notify();
                             },
@@ -122,7 +145,7 @@ impl RootView {
                     )
                     .into_any_element(),
             )
-        } else if !state.loading && filtered.is_empty() {
+        } else if !state.load.is_in_flight() && filtered.is_empty() {
             let msg = if state.permitted_options().is_empty() {
                 "No playable streams found for this title."
             } else {
@@ -180,7 +203,8 @@ impl RootView {
 
         let modal = render_stream_selector_modal(
             &state,
-            &self.image_cache,
+            show_skeleton,
+            modal_opacity,
             refresh_btn,
             close_btn,
             resume_toggle,
