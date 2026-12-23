@@ -94,7 +94,11 @@ pub(crate) fn next_unwatched_episode(
         .iter()
         .find(|ep| {
             let id = &ep.episode_ref.canonical_episode_id;
-            !watched_ids.iter().any(|w| w == id) && ep.episode_ref.episode_number > progress_count
+            !watched_ids.iter().any(|w| w == id)
+                && ep
+                    .episode_ref
+                    .episode_number
+                    .is_some_and(|n| n > progress_count)
         })
         .or_else(|| details.episodes.first())
 }

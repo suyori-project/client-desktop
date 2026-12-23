@@ -313,7 +313,7 @@ pub(super) fn populate_demo_state(view: &mut RootView) {
             episode: MessageField::some(EpisodeMetadata {
                 episode_ref: MessageField::some(EpisodeRef {
                     canonical_episode_id: format!("ep-cal-{day_idx}"),
-                    episode_number: (day_idx as u32) + 4,
+                    episode_number: Some((day_idx as u32) + 4),
                     ..Default::default()
                 }),
                 titles: vec![localized("Relay Signal")],
@@ -348,7 +348,7 @@ pub(super) fn populate_demo_state(view: &mut RootView) {
         .map(|num| EpisodeMetadata {
             episode_ref: MessageField::some(EpisodeRef {
                 canonical_episode_id: format!("m1-ep-{num}"),
-                episode_number: num,
+                episode_number: Some(num),
                 ..Default::default()
             }),
             titles: vec![localized(match num {
