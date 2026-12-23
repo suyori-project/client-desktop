@@ -370,7 +370,11 @@ pub(crate) fn tracker_row(
                         .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(THEME.text_primary)
-                        .child(provider.display_name.clone()),
+                        .child(if provider.display_name.trim().is_empty() {
+                            provider.plugin_id.clone()
+                        } else {
+                            provider.display_name.clone()
+                        }),
                 )
                 .child(
                     div()

@@ -302,9 +302,10 @@ impl RootView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.player_state.recovery_error = None;
+                    let cont = this.video_player.borrow().state.active_continuation();
                     this.send(WorkerRequest::Failover {
                         reason: PlaybackFailureReason::Transport,
-                        resume_seconds: None,
+                        continuation: Some(cont),
                     });
                     cx.notify();
                 }))

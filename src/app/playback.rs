@@ -3,6 +3,7 @@
 use super::DesktopAppController;
 use crate::DesktopError;
 use serde::{Deserialize, Serialize};
+use suyori_client_core::playback::{resolve_playback_media_urls, server_origin};
 use suyori_contracts::buffa::{EnumValue, MessageField};
 use suyori_contracts::connectrpc::client::ClientTransport;
 use suyori_contracts::suyori::api::v1::{
@@ -41,6 +42,8 @@ pub struct SkipSegmentTrigger {
 /// Active media playback session coordinated by [`DesktopAppController`].
 #[derive(Clone)]
 pub struct ActivePlaybackSession {
+    /// Canonical `scheme://authority` origin of the authenticated Suyori server.
+    pub server_origin: String,
     /// Session identifier returned by Core for progress and explicit release.
     pub playback_session_id: String,
     /// Profile identifier owning this playback session.
@@ -69,7 +72,7 @@ where
         let profile_id = self.require_active_profile_id()?.to_owned();
         let canonical_media_id = canonical_media_id.into();
 
-        let resolved = self
+        let mut resolved = self
             .client
             .playback()
             .resolve_playback(ResolvePlaybackRequest {
@@ -87,6 +90,10 @@ where
             })?
             .into_owned();
 
+        let base_url = self.client.config().base_uri().to_string();
+        resolve_playback_media_urls(&base_url, &mut resolved)?;
+        let origin = server_origin(&base_url)?;
+
         let stream = resolved.primary_stream.as_option().ok_or_else(|| {
             DesktopError::InvalidState("ResolvePlayback returned no primary_stream".to_owned())
         })?;
@@ -96,6 +103,7 @@ where
             ));
         }
         Ok(self.active_playback.insert(ActivePlaybackSession {
+            server_origin: origin,
             playback_session_id: stream.session_id.clone(),
             profile_id,
             canonical_media_id,
@@ -168,6 +176,31 @@ where
 }
 
 impl ActivePlaybackSession {
+    /// Collect all server-mediated external subtitle `/media/` URLs on this session.
+    pub fn external_subtitle_urls(&self) -> Vec<String> {
+        self.resolved
+            .subtitles
+            .iter()
+            .filter_map(|sub| sub.url.clone())
+            .collect()
+    }
+
+    /// Collect all unique server-mediated external font `/media/` URLs on this session.
+    pub fn font_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        for url in self.resolved.font_urls.iter().chain(
+            self.resolved
+                .subtitles
+                .iter()
+                .flat_map(|sub| sub.font_urls.iter()),
+        ) {
+            if !url.trim().is_empty() && !urls.contains(url) {
+                urls.push(url.clone());
+            }
+        }
+        urls
+    }
+
     /// Return the active intro/outro/recap/credits skip trigger at `position_seconds`, if any.
     pub fn active_skip_segment(&self, position_seconds: f64) -> Option<SkipSegmentTrigger> {
         self.resolved

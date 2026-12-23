@@ -31,6 +31,7 @@ pub(crate) mod probe;
 pub(crate) mod probe_pixels;
 #[cfg(target_os = "linux")]
 pub(crate) mod probe_renderer;
+pub(crate) mod relay_fonts;
 pub(crate) mod state;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland_handles;
@@ -41,4 +42,5 @@ pub(crate) use player::{VideoPlayer, VideoSource};
 pub(crate) use probe::{Evidence, INITIAL_SIZE, Probe, ProbeAction, RESIZED_SIZE};
 #[cfg(target_os = "linux")]
 pub(crate) use probe_renderer::{ProbeRendererMetrics, ProbeWaylandRendererFactory};
+pub(crate) use relay_fonts::stage_relay_fonts;
 pub(crate) use state::{MpvState, MpvTrack, MpvTrackKind};

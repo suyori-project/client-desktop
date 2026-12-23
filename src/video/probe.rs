@@ -17,6 +17,7 @@ use super::probe_pixels::{
     alpha_overlay_moving_pixels, alpha_overlay_rect, has_alpha_tinted_overlay, has_corner_marker,
     moving_pixels, removed_cue_pixels,
 };
+use super::state::MpvTrackKind;
 use crate::DesktopError;
 
 /// Initial logical window / video viewport size.
@@ -81,6 +82,20 @@ pub(crate) struct Evidence {
     pub position_seconds: f64,
     /// Media duration reported by `libmpv`.
     pub duration_seconds: f64,
+    /// Number of audio tracks observed in `libmpv`'s `track-list`.
+    pub audio_tracks_observed: usize,
+    /// Number of subtitle tracks observed in `libmpv`'s `track-list`.
+    pub subtitle_tracks_observed: usize,
+    /// Whether an audio track switch was verified during playback.
+    pub audio_track_switched: bool,
+    /// Whether a subtitle track switch (e.g. external `/media/` ASS) was verified.
+    pub subtitle_track_switched: bool,
+    /// Initial selected audio track language observed before probe track switching.
+    pub initial_audio_lang: String,
+    /// Active selected audio track language at verification end.
+    pub selected_audio_lang: String,
+    /// Active selected subtitle track language at verification end.
+    pub selected_subtitle_lang: String,
 }
 
 /// Actions the verification harness asks the GPUI view to execute.
@@ -97,6 +112,7 @@ pub(crate) enum ProbeAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Playing,
+    SwitchingTracks,
     Pausing,
     Hiding,
     Resizing,
@@ -121,6 +137,14 @@ pub(crate) struct Probe {
     seek_count: u64,
     after_seek: f64,
     last_timing: Option<(f64, f64)>,
+    audio_tracks_observed: usize,
+    subtitle_tracks_observed: usize,
+    initial_audio_lang: String,
+    target_audio_id: Option<i64>,
+    audio_track_switched: bool,
+    target_sub_id: Option<i64>,
+    restore_sub_id: Option<i64>,
+    subtitle_track_switched: bool,
 }
 
 impl Probe {
@@ -140,13 +164,21 @@ impl Probe {
             seek_count: 0,
             after_seek: 0.0,
             last_timing: None,
+            audio_tracks_observed: 0,
+            subtitle_tracks_observed: 0,
+            initial_audio_lang: String::new(),
+            target_audio_id: None,
+            audio_track_switched: false,
+            target_sub_id: None,
+            restore_sub_id: None,
+            subtitle_track_switched: false,
         }
     }
 
     /// Observe one composited GPUI frame (`image`) and advance the verification state machine.
     pub(crate) fn step(
         &mut self,
-        player: &VideoPlayer,
+        player: &mut VideoPlayer,
         image: RgbaImage,
     ) -> Result<ProbeAction, DesktopError> {
         let state = &player.state;
@@ -154,7 +186,8 @@ impl Probe {
             return Err(DesktopError::Compositor(format!(
                 "verification timed out/ended in {:?} (frames={}, pos={:.2}s, seeks={}, paused={}, \
                  subs={}, ass={}, captures={}, overlays={}, moving={}, alpha_blend_moving={}, \
-                 cue_pixels={}, video_target={:?}, resizes={})",
+                 cue_pixels={}, video_target={:?}, resizes={}, target_aid={:?}, target_sid={:?}, \
+                 restore_sid={:?}, tracks={:?})",
                 self.phase,
                 state.frames,
                 state.position.unwrap_or_default(),
@@ -169,6 +202,10 @@ impl Probe {
                 self.styled,
                 player.target_size(),
                 player.resize_count(),
+                self.target_audio_id,
+                self.target_sub_id,
+                self.restore_sub_id,
+                state.tracks,
             )));
         }
 
@@ -200,14 +237,98 @@ impl Probe {
                         self.alpha_blended_moving =
                             alpha_overlay_moving_pixels(before, &image, alpha_rect);
                         if self.moving > 120 && self.alpha_blended_moving > 40 {
-                            player.toggle_pause()?;
-                            self.phase = Phase::Pausing;
+                            let audio_tracks: Vec<_> = state
+                                .tracks
+                                .iter()
+                                .filter(|tr| tr.kind == MpvTrackKind::Audio)
+                                .collect();
+                            let sub_tracks: Vec<_> = state
+                                .tracks
+                                .iter()
+                                .filter(|tr| tr.kind == MpvTrackKind::Subtitle)
+                                .collect();
+                            self.audio_tracks_observed = audio_tracks.len();
+                            self.subtitle_tracks_observed = sub_tracks.len();
+                            self.initial_audio_lang = audio_tracks
+                                .iter()
+                                .find(|tr| tr.selected)
+                                .map(|tr| tr.lang.clone())
+                                .unwrap_or_default();
+                            self.target_audio_id = if audio_tracks.len() >= 2 {
+                                audio_tracks.iter().find(|tr| !tr.selected).map(|tr| tr.id)
+                            } else {
+                                None
+                            };
+                            let current_sub =
+                                sub_tracks.iter().find(|tr| tr.selected).map(|tr| tr.id);
+                            self.target_sub_id = if sub_tracks.len() >= 2 {
+                                sub_tracks
+                                    .iter()
+                                    .find(|tr| tr.external && !tr.selected)
+                                    .or_else(|| sub_tracks.iter().find(|tr| !tr.selected))
+                                    .map(|tr| tr.id)
+                            } else {
+                                None
+                            };
+                            self.restore_sub_id = current_sub;
+
+                            if let Some(aid) = self.target_audio_id {
+                                player.select_audio_track(Some(aid))?;
+                                self.phase = Phase::SwitchingTracks;
+                            } else if let Some(sid) = self.target_sub_id {
+                                player.select_subtitle_track(Some(sid))?;
+                                self.phase = Phase::SwitchingTracks;
+                            } else {
+                                player.toggle_pause()?;
+                                self.phase = Phase::Pausing;
+                            }
                         }
                     }
                 } else {
                     self.previous = Some(image);
                     self.previous_time = t;
                 }
+            }
+            Phase::SwitchingTracks => {
+                if let Some(aid) = self.target_audio_id {
+                    let selected = state
+                        .tracks
+                        .iter()
+                        .any(|tr| tr.kind == MpvTrackKind::Audio && tr.id == aid && tr.selected);
+                    if selected {
+                        self.audio_track_switched = true;
+                        self.target_audio_id = None;
+                        if let Some(sid) = self.target_sub_id {
+                            player.select_subtitle_track(Some(sid))?;
+                        }
+                    }
+                    return Ok(ProbeAction::Continue);
+                }
+                if let Some(sid) = self.target_sub_id {
+                    let selected = state
+                        .tracks
+                        .iter()
+                        .any(|tr| tr.kind == MpvTrackKind::Subtitle && tr.id == sid && tr.selected);
+                    if selected {
+                        self.subtitle_track_switched = true;
+                        self.target_sub_id = None;
+                        if let Some(restore) = self.restore_sub_id {
+                            player.select_subtitle_track(Some(restore))?;
+                        }
+                    }
+                    return Ok(ProbeAction::Continue);
+                }
+                if let Some(restore) = self.restore_sub_id {
+                    let restored = state.tracks.iter().any(|tr| {
+                        tr.kind == MpvTrackKind::Subtitle && tr.id == restore && tr.selected
+                    });
+                    if !restored {
+                        return Ok(ProbeAction::Continue);
+                    }
+                    self.restore_sub_id = None;
+                }
+                player.toggle_pause()?;
+                self.phase = Phase::Pausing;
             }
             Phase::Pausing if state.paused && state.subtitles && state.sub_codec == "ass" => {
                 self.previous_time = t;
@@ -294,6 +415,18 @@ impl Probe {
                 "viewport resize did not reallocate the GPU video target".into(),
             ));
         }
+        let selected_audio_lang = state
+            .tracks
+            .iter()
+            .find(|tr| tr.kind == MpvTrackKind::Audio && tr.selected)
+            .map(|tr| tr.lang.clone())
+            .unwrap_or_default();
+        let selected_subtitle_lang = state
+            .tracks
+            .iter()
+            .find(|tr| tr.kind == MpvTrackKind::Subtitle && tr.selected)
+            .map(|tr| tr.lang.clone())
+            .unwrap_or_default();
         Ok(Evidence {
             backend,
             zero_copy_transport: player.transport(),
@@ -321,6 +454,13 @@ impl Probe {
             after_seek: self.after_seek,
             position_seconds,
             duration_seconds,
+            audio_tracks_observed: self.audio_tracks_observed,
+            subtitle_tracks_observed: self.subtitle_tracks_observed,
+            initial_audio_lang: self.initial_audio_lang,
+            audio_track_switched: self.audio_track_switched,
+            subtitle_track_switched: self.subtitle_track_switched,
+            selected_audio_lang,
+            selected_subtitle_lang,
         })
     }
 }

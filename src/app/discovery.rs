@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 use suyori_client_core::catalog::AiringSchedule;
-use suyori_client_core::playback::{PlaybackAttempt, PlaybackTarget, StreamChoice};
+use suyori_client_core::playback::{
+    PlaybackAttempt, PlaybackContinuation, PlaybackTarget, StreamChoice, server_origin,
+};
 use suyori_contracts::connectrpc::client::ClientTransport;
 use suyori_contracts::suyori::api::v1::{
     GetAiringScheduleResponse, GetMediaRequest, GetMediaResponse, ListPlaybackOptionsResponse,
@@ -118,6 +120,25 @@ where
         }
     }
 
+    /// Record current playback position and selected tracks to preserve across failover.
+    pub fn record_playback_continuation(&mut self, continuation: &PlaybackContinuation) {
+        if let Some(attempt) = &mut self.active_attempt {
+            let _ = attempt.record_position(continuation.position_seconds);
+            attempt.record_tracks(
+                continuation.audio_language.as_deref(),
+                continuation.subtitle_language.as_deref(),
+                continuation.subtitle_track_id.as_deref(),
+            );
+        }
+    }
+
+    /// Return the saved playback continuation context for the active attempt, if any.
+    pub fn playback_continuation(&self) -> Option<PlaybackContinuation> {
+        self.active_attempt
+            .as_ref()
+            .map(|attempt| attempt.continuation().clone())
+    }
+
     /// Report a player failure for the active session and fail over to the next eligible stream.
     pub async fn failover_active_playback(
         &mut self,
@@ -154,7 +175,9 @@ where
         let stream = resolved.primary_stream.as_option().ok_or_else(|| {
             DesktopError::InvalidState("failover returned no primary_stream".to_owned())
         })?;
+        let origin = server_origin(&self.client.config().base_uri().to_string())?;
         let session = ActivePlaybackSession {
+            server_origin: origin,
             playback_session_id: stream.session_id.clone(),
             profile_id,
             canonical_media_id: media_id,
@@ -280,7 +303,9 @@ where
         let stream = resolved.primary_stream.as_option().ok_or_else(|| {
             DesktopError::InvalidState("ResolvePlayback returned no primary_stream".to_owned())
         })?;
+        let origin = server_origin(&self.client.config().base_uri().to_string())?;
         let session = ActivePlaybackSession {
+            server_origin: origin,
             playback_session_id: stream.session_id.clone(),
             profile_id,
             canonical_media_id,

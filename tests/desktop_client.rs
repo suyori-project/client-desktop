@@ -239,7 +239,19 @@ async fn controller_preserves_profiles_queue_playback_and_room_state() {
     assert_eq!(session.playback_session_id, "stream-sess-1");
     assert_eq!(
         session.resolved.trace.selected_mode.as_known(),
-        Some(DeliveryMode::DirectRedirect)
+        Some(DeliveryMode::DirectStream)
+    );
+    assert_eq!(
+        session.resolved.primary_stream.stream_url,
+        "http://localhost/media/streams/ticket-ep01"
+    );
+    assert_eq!(
+        session.resolved.subtitles[0].url.as_deref(),
+        Some("http://localhost/media/assets/sub-ass-en.ass")
+    );
+    assert_eq!(
+        session.resolved.font_urls,
+        vec!["http://localhost/media/assets/default-font.ttf"]
     );
     assert_eq!(session.resolved.subtitles[0].format, "ass");
     let intro = session.active_skip_segment(95.).expect("intro");

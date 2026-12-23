@@ -5668,7 +5668,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "suyori-client-core"
 version = "0.1.0"
-source = "git+https://github.com/suyori-project/client-core?rev=b84208d408eb16704be037abf3933cc96e536205#b84208d408eb16704be037abf3933cc96e536205"
+source = "git+https://github.com/suyori-project/client-core?rev=50dedb0d9fbd6d475fefc1031f7dbbc75e843fca#50dedb0d9fbd6d475fefc1031f7dbbc75e843fca"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -5689,7 +5689,7 @@ dependencies = [
 [[package]]
 name = "suyori-contracts"
 version = "0.1.0"
-source = "git+https://github.com/suyori-project/sdk-rust?rev=1acbcdaa8c6d8e798b0fc88a72621e85e10c3023#1acbcdaa8c6d8e798b0fc88a72621e85e10c3023"
+source = "git+https://github.com/suyori-project/sdk-rust?rev=e7c42876aa38ca6583b03836f752f16bc0d8e273#e7c42876aa38ca6583b03836f752f16bc0d8e273"
 dependencies = [
  "buffa",
  "buffa-types",
@@ -5877,7 +5877,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

@@ -2,13 +2,16 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, KeyDownEvent, Window};
+use suyori_client_core::playback::PlaybackContinuation;
 use suyori_contracts::suyori::api::v1::{
     CanonicalMedia, PlaybackFailureReason, StreamSelectionMode,
 };
 use suyori_contracts::suyori::plugin::v1::EpisodeMetadata;
+use tempfile::TempDir;
 
 use super::focus::ActiveTextInput;
 use super::nav_rail::NavDestination;
@@ -118,7 +121,7 @@ impl RootView {
             window.toggle_fullscreen();
         }
         let sample = {
-            let vp = self.video_player.borrow();
+            let mut vp = self.video_player.borrow_mut();
             let prog = vp.state.progress();
             let _ = vp.stop();
             prog
@@ -154,6 +157,8 @@ impl RootView {
         &mut self,
         session: ActivePlaybackSession,
         start_seconds: Option<f64>,
+        continuation: Option<PlaybackContinuation>,
+        font_dir: Option<Arc<TempDir>>,
         is_failover: bool,
         cx: &mut Context<Self>,
     ) {
@@ -161,16 +166,14 @@ impl RootView {
             self.player_state.recovery_error = Some("No playable stream returned.".to_owned());
             return;
         };
-        let ext_subs: Vec<String> = session
-            .resolved
-            .subtitles
-            .iter()
-            .filter_map(|s| s.url.clone())
-            .collect();
+        let ext_subs = session.external_subtitle_urls();
         let load_res = self.video_player.borrow_mut().load(VideoSource::Stream {
+            server_origin: session.server_origin.clone(),
             stream: Box::new(stream),
             start_seconds,
             external_subtitles: ext_subs,
+            font_dir,
+            continuation,
         });
         if load_res.is_err() {
             self.player_state.recovery_error =
@@ -209,7 +212,7 @@ impl RootView {
     }
 
     pub(super) fn poll_video_and_timers(&mut self, cx: &mut Context<Self>) {
-        let mut trigger_failover = None;
+        let mut trigger_failover: Option<PlaybackContinuation> = None;
         let mut progress_to_report = None;
         let paused_now;
         {
@@ -217,7 +220,7 @@ impl RootView {
             let _ = vp.poll();
             paused_now = vp.state.paused;
             if let Some(_code) = vp.state.last_error.take() {
-                trigger_failover = vp.state.position;
+                trigger_failover = Some(vp.state.active_continuation());
             }
             if let Some(prog) = vp.state.progress() {
                 if self.player_state.last_reported_at.elapsed() >= Duration::from_secs(10) {
@@ -252,13 +255,13 @@ impl RootView {
             }
             self.send(WorkerRequest::ReportProgress(prog));
         }
-        if let Some(resume_pos) = trigger_failover
+        if let Some(continuation) = trigger_failover
             && self.route == Route::Player
             && self.player_state.session.is_some()
         {
             self.send(WorkerRequest::Failover {
-                reason: PlaybackFailureReason::Decode,
-                resume_seconds: Some(resume_pos),
+                reason: PlaybackFailureReason::Transport,
+                continuation: Some(continuation),
             });
         }
         if self.route == Route::Player {

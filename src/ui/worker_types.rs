@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
+use suyori_client_core::playback::PlaybackContinuation;
 use suyori_contracts::suyori::api::v1::{
     AuthProviderInfo, BeginDeviceLoginResponse, GetAiringScheduleResponse, GetMediaResponse,
     LibraryEntry, ListLibraryEntriesResponse, ListPlaybackOptionsResponse, PlaybackFailureReason,
@@ -9,6 +12,7 @@ use suyori_contracts::suyori::api::v1::{
     TrackerProvider, TriggerLibrarySyncResponse, WatchTogetherRoom,
 };
 use suyori_contracts::suyori::common::v1::{ConflictPolicy, MediaDomain, WatchStatus};
+use tempfile::TempDir;
 use time::OffsetDateTime;
 use url::Url;
 
@@ -71,7 +75,7 @@ pub(crate) enum WorkerRequest {
     },
     Failover {
         reason: PlaybackFailureReason,
-        resume_seconds: Option<f64>,
+        continuation: Option<PlaybackContinuation>,
     },
     ReportProgress(PlaybackProgress),
     StopPlayback(Option<PlaybackProgress>),
@@ -135,6 +139,8 @@ pub(crate) enum WorkerReply {
     PlaybackResolved {
         resolution: PlaybackResolution,
         start_seconds: Option<f64>,
+        continuation: Option<PlaybackContinuation>,
+        font_dir: Option<Arc<TempDir>>,
         is_failover: bool,
     },
     ProfilesUpdated {

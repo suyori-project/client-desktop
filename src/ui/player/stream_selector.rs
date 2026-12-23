@@ -78,6 +78,7 @@ impl StreamQuickFilter {
                 !opt.subtitle_languages.is_empty()
                     || opt.badges.iter().any(|b| b.eq_ignore_ascii_case("ass"))
             }
+            #[allow(deprecated)]
             Self::DirectPlay => matches!(
                 opt.predicted_mode.as_known(),
                 Some(DeliveryMode::DirectRedirect | DeliveryMode::DirectStream)
@@ -331,7 +332,7 @@ mod tests {
             dolby_vision_profile: dv.map(Into::into),
             subtitle_languages: vec!["en".to_owned()],
             availability: AvailabilityState::InstantCached.into(),
-            predicted_mode: DeliveryMode::DirectRedirect.into(),
+            predicted_mode: DeliveryMode::DirectStream.into(),
             ..Default::default()
         }
     }

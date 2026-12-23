@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -75,6 +76,7 @@ pub(super) struct AccountWorker {
     pub(super) session: NativeSession<MemoryStore>,
     pub(super) api: Controller,
     pub(super) progress: Progress,
+    pub(super) ca_file: Option<PathBuf>,
 }
 
 async fn worker_loop(
@@ -83,7 +85,8 @@ async fn worker_loop(
     send: &impl Fn(WorkerReply),
 ) -> Result<(), DesktopError> {
     let server = settings.server_url.trim().to_owned();
-    let client = match settings.ca_file {
+    let ca_file = settings.ca_file.clone();
+    let client = match &ca_file {
         Some(path) => SuyoriClient::connect_https_with_ca(&server, &std::fs::read(path)?)?,
         None => SuyoriClient::connect_https(&server)?,
     };
@@ -92,6 +95,7 @@ async fn worker_loop(
         session: NativeSession::new(client.clone(), MemoryStore::default())?,
         api: Controller::new(settings.client_id, client),
         progress: Progress::new(server, settings.queue_file),
+        ca_file,
     };
     let providers = worker.api.list_auth_providers().await?;
     send(WorkerReply::Providers(providers));
@@ -329,6 +333,7 @@ mod tests {
             session: NativeSession::new(client.clone(), MemoryStore::default()).expect("session"),
             api: Controller::new("desktop-test", client),
             progress: Progress::new("https://suyori.example.test".to_owned(), None),
+            ca_file: None,
         };
         // Unauthenticated worker fails refresh closed.
         assert!(worker.refresh().await.is_err());

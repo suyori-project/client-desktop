@@ -4,9 +4,12 @@
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::GpuCanvasContext;
+use suyori_client_core::playback::PlaybackContinuation;
 use suyori_contracts::suyori::plugin::v1::MediaStreamDescriptor;
+use tempfile::TempDir;
 
 #[cfg(target_os = "linux")]
 use super::abi::Handle;
@@ -15,7 +18,7 @@ use super::linux_bridge::{LinuxBridge, LinuxFrame};
 use super::mpv_client::MpvClient;
 #[cfg(target_os = "linux")]
 use super::probe_renderer::ProbeRendererMetrics;
-use super::state::MpvState;
+use super::state::{MpvState, validate_relay_media_url};
 #[cfg(target_os = "windows")]
 use super::windows_d3d11::WindowsBridge;
 use crate::DesktopError;
@@ -25,11 +28,14 @@ use crate::DesktopError;
 pub(crate) enum VideoSource {
     /// Canonical local media file (used by `--probe-compositor` and local verification).
     Local(PathBuf),
-    /// Server-resolved HTTPS stream with optional resume offset in seconds.
+    /// Server-mediated `/media/` relay stream with optional resume/failover continuation.
     Stream {
+        server_origin: String,
         stream: Box<MediaStreamDescriptor>,
         start_seconds: Option<f64>,
         external_subtitles: Vec<String>,
+        font_dir: Option<Arc<TempDir>>,
+        continuation: Option<PlaybackContinuation>,
     },
 }
 
@@ -38,6 +44,9 @@ pub(crate) struct VideoPlayer {
     mpv: MpvClient,
     pub(crate) state: MpvState,
     pending_source: Option<VideoSource>,
+    pending_external_subtitles: Vec<String>,
+    pending_continuation: Option<PlaybackContinuation>,
+    font_dir: Option<Arc<TempDir>>,
     #[cfg(target_os = "linux")]
     wl_display: Option<Handle>,
     #[cfg(target_os = "linux")]
@@ -58,6 +67,9 @@ impl VideoPlayer {
             mpv,
             state: MpvState::default(),
             pending_source: source,
+            pending_external_subtitles: Vec::new(),
+            pending_continuation: None,
+            font_dir: None,
             #[cfg(target_os = "linux")]
             wl_display: None,
             #[cfg(target_os = "linux")]
@@ -95,9 +107,35 @@ impl VideoPlayer {
         }
     }
 
-    /// Poll `libmpv` events into [`Self::state`].
+    /// Poll `libmpv` events into [`Self::state`], attach queued external `/media/` subtitles
+    /// once loaded, and restore failover track selections.
     pub(crate) fn poll(&mut self) -> Result<(), DesktopError> {
-        self.mpv.poll(&mut self.state)
+        self.mpv.poll(&mut self.state)?;
+        if self.state.loaded && !self.pending_external_subtitles.is_empty() {
+            let subs = std::mem::take(&mut self.pending_external_subtitles);
+            for url in subs {
+                self.mpv.command(&["sub-add", &url, "auto"])?;
+            }
+        }
+        if self.state.loaded
+            && !self.state.tracks.is_empty()
+            && let Some(cont) = self.pending_continuation.take()
+        {
+            if let Some(lang) = cont.audio_language.as_deref()
+                && let Some(aid) = self.state.find_matching_audio_track(lang)
+            {
+                let _ = self.select_audio_track(Some(aid));
+            }
+            if (cont.subtitle_language.is_some() || cont.subtitle_track_id.is_some())
+                && let Some(sid) = self.state.find_matching_subtitle_track(
+                    cont.subtitle_language.as_deref(),
+                    cont.subtitle_track_id.as_deref(),
+                )
+            {
+                let _ = self.select_subtitle_track(Some(sid));
+            }
+        }
+        Ok(())
     }
 
     /// Toggle pause state.
@@ -190,8 +228,12 @@ impl VideoPlayer {
         self.mpv.command(&["seek", &delta.to_string(), "relative"])
     }
 
-    /// Stop active playback cleanly and clear any custom HTTP headers.
-    pub(crate) fn stop(&self) -> Result<(), DesktopError> {
+    /// Stop active playback cleanly and clear any custom HTTP headers or font directories.
+    pub(crate) fn stop(&mut self) -> Result<(), DesktopError> {
+        self.pending_external_subtitles.clear();
+        self.pending_continuation = None;
+        self.font_dir = None;
+        let _ = self.mpv.set_sub_fonts_dir(None);
         self.mpv.command(&["stop"])?;
         self.mpv.command(&["set", "http-header-fields", ""])
     }
@@ -248,6 +290,9 @@ impl VideoPlayer {
 
     /// Release the `libmpv` render context before GPUI tears down its GPU device.
     pub(crate) fn shutdown(&mut self) {
+        self.pending_external_subtitles.clear();
+        self.pending_continuation = None;
+        self.font_dir = None;
         if let Some(mut bridge) = self.bridge.take() {
             bridge.shutdown(&mut self.mpv);
         } else {
@@ -257,19 +302,38 @@ impl VideoPlayer {
 
     fn load_now(&mut self, source: VideoSource) -> Result<(), DesktopError> {
         match source {
-            VideoSource::Local(path) => self.mpv.load_local(&path, &mut self.state),
+            VideoSource::Local(path) => {
+                self.pending_external_subtitles.clear();
+                self.pending_continuation = None;
+                self.font_dir = None;
+                let _ = self.mpv.set_sub_fonts_dir(None);
+                self.mpv.load_local(&path, &mut self.state)
+            }
             VideoSource::Stream {
+                server_origin,
                 stream,
                 start_seconds,
                 external_subtitles,
+                font_dir,
+                continuation,
             } => {
+                let effective_start = start_seconds.or_else(|| {
+                    continuation
+                        .as_ref()
+                        .map(|c| c.position_seconds)
+                        .filter(|p| *p > 1.0)
+                });
+                let validated_subs = external_subtitles
+                    .into_iter()
+                    .map(|url| validate_relay_media_url(&server_origin, &url))
+                    .collect::<Result<Vec<_>, _>>()?;
                 self.mpv
-                    .load_stream(&stream, start_seconds, &mut self.state)?;
-                for url in external_subtitles {
-                    if url.starts_with("https://") {
-                        let _ = self.mpv.command(&["sub-add", &url, "auto"]);
-                    }
-                }
+                    .set_sub_fonts_dir(font_dir.as_deref().map(TempDir::path))?;
+                self.mpv
+                    .load_stream(&server_origin, &stream, effective_start, &mut self.state)?;
+                self.font_dir = font_dir;
+                self.pending_external_subtitles = validated_subs;
+                self.pending_continuation = continuation;
                 Ok(())
             }
         }
