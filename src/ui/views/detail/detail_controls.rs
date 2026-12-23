@@ -145,6 +145,7 @@ pub(crate) fn relation_card(
 /// Floating glass popover container anchored beneath the inline library bar.
 pub(crate) fn detail_popover_card(content: AnyElement) -> Div {
     div()
+        .w(px(380.0))
         .max_w(px(420.0))
         .p(px(14.0))
         .rounded(RADIUS_LG)
@@ -152,5 +153,6 @@ pub(crate) fn detail_popover_card(content: AnyElement) -> Div {
         .border_1()
         .border_color(THEME.border_default)
         .shadow(shadow_popover())
+        .occlude()
         .child(content)
 }

@@ -46,7 +46,8 @@ use crate::ui::views::detail::episode_grid::{
     episode_more_btn, episode_visual_state, render_episode_card, render_episode_section,
 };
 use crate::ui::views::detail::title_details::{
-    TitleDetailState, render_title_details, score_pill_button, status_dropdown_pill,
+    TitleDetailState, detail_popover_card, render_title_details, score_pill_button,
+    status_dropdown_pill,
 };
 use crate::ui::views::library_view::{
     LibraryTab, conflict_count_pill, library_sync_button, library_tab_button, render_library_view,
@@ -122,6 +123,7 @@ struct DetailStabilityHarness {
     cache: ImageCache,
     mode: StreamSelectionMode,
     has_conflict: bool,
+    open_popover: bool,
     is_ultrawide: bool,
     bounds: BoundsMap,
 }
@@ -154,6 +156,19 @@ impl Render for DetailStabilityHarness {
         let conflict = self
             .has_conflict
             .then(|| conflict_count_pill(1).into_any_element());
+        let active_popover = self.open_popover.then(|| {
+            track_bounds(
+                "detail_popover",
+                self.bounds.clone(),
+                detail_popover_card(
+                    div()
+                        .h(px(140.0))
+                        .child("Episodes watched")
+                        .into_any_element(),
+                )
+                .into_any_element(),
+            )
+        });
 
         let ep = &self.details.episodes[0];
         let vis = episode_visual_state(&self.details, ep, Some("ep-1"));
@@ -193,7 +208,7 @@ impl Render for DetailStabilityHarness {
             score,
             edit,
             None,
-            None,
+            active_popover,
             conflict,
             Some(ep_sec),
             Vec::new(),
@@ -316,6 +331,7 @@ fn title_details_and_library_have_zero_control_displacement_on_late_conflicts_ac
                 cache: img_cache.clone(),
                 mode: StreamSelectionMode::AutoBest,
                 has_conflict: false,
+                open_popover: false,
                 is_ultrawide,
                 bounds: bounds.clone(),
             }
@@ -350,6 +366,37 @@ fn title_details_and_library_have_zero_control_displacement_on_late_conflicts_ac
                 (f32::from(b0.origin.x) - f32::from(b1.origin.x)).abs() < 0.01
                     && (f32::from(b0.origin.y) - f32::from(b1.origin.y)).abs() < 0.01,
                 "control `{key}` displaced at {width}x{height}: before={b0:?} after={b1:?}"
+            );
+        }
+
+        // Open DetailPopover (Status/Score/EditNotes) — must float cleanly beneath
+        // #detail-hero-actions with < 0.01px displacement of hero controls and episodes!
+        visual_cx.update(|_, cx| {
+            view.update(cx, |h, cx| {
+                h.open_popover = true;
+                cx.notify();
+            });
+        });
+        visual_cx.run_until_parked();
+        visual_cx.refresh().expect("popover-open draw");
+        let after_pop = bounds.borrow().clone();
+        let pop_bounds = after_pop
+            .get("detail_popover")
+            .copied()
+            .expect("floating detail popover bounds recorded");
+        let cta_bottom = f32::from(before["primary_cta"].origin.y)
+            + f32::from(before["primary_cta"].size.height);
+        assert!(
+            f32::from(pop_bounds.origin.y) >= cta_bottom,
+            "detail popover should float below #detail-hero-actions at {width}x{height}: cta_bottom={cta_bottom} pop={pop_bounds:?}"
+        );
+        for key in ["primary_cta", "status_pill", "episode_0"] {
+            let b0 = before[key];
+            let b1 = after_pop[key];
+            assert!(
+                (f32::from(b0.origin.x) - f32::from(b1.origin.x)).abs() < 0.01
+                    && (f32::from(b0.origin.y) - f32::from(b1.origin.y)).abs() < 0.01,
+                "opening DetailPopover displaced `{key}` at {width}x{height}: before={b0:?} after={b1:?}"
             );
         }
 

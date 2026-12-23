@@ -237,14 +237,7 @@ impl RootView {
                 .w_full()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.send(WorkerRequest::ResolvePlayback {
-                        media_id: next_play.canonical_media_id.clone(),
-                        episode_id: Some(next_play.canonical_episode_id.clone()),
-                        preferred_option_id: None,
-                        acquire_uncached: false,
-                        start_seconds: None,
-                    });
-                    cx.notify();
+                    this.advance_to_next_episode(next_play.clone(), cx);
                 }))
                 .into_any_element();
             let dismiss = icon_button("upnext-dismiss", IconName::X, 26.0, false)

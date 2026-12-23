@@ -81,6 +81,7 @@ const SHOTS: &[ShotSpec] = &[
         1080.0,
         false,
     ),
+    shot("05b-title-details-popover-2560x1080", 2560.0, 1080.0, false),
     shot("06-stream-selector-2560x1080", 2560.0, 1080.0, false),
     shot("07-player-hud-visible-2560x1080", 2560.0, 1080.0, true),
     shot("08-player-hud-hidden-2560x1080", 2560.0, 1080.0, true),

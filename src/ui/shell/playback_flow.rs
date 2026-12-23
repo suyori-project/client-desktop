@@ -105,6 +105,30 @@ impl RootView {
         cx.notify();
     }
 
+    pub(crate) fn advance_to_next_episode(
+        &mut self,
+        next: NextEpisodeInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let subtitle = if next.title == "Untitled" || next.title.trim().is_empty() {
+            next.code_label.clone()
+        } else {
+            format!("{} · {}", next.code_label, next.title)
+        };
+        self.player_state.episode_subtitle = subtitle;
+        self.player_state.up_next_dismissed = false;
+        self.player_state.next_episode =
+            self.compute_next_episode(Some(next.canonical_episode_id.as_str()));
+        self.send(WorkerRequest::ResolvePlayback {
+            media_id: next.canonical_media_id,
+            episode_id: Some(next.canonical_episode_id),
+            preferred_option_id: None,
+            acquire_uncached: false,
+            start_seconds: None,
+        });
+        cx.notify();
+    }
+
     fn compute_next_episode(&self, current_ep_id: Option<&str>) -> Option<NextEpisodeInfo> {
         let details = self.detail.data.as_ref()?;
         let cur = current_ep_id?;

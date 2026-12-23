@@ -132,7 +132,8 @@ pub(crate) fn render_discover_view(
     is_ultrawide: bool,
 ) -> Div {
     let pad_x = if is_ultrawide { 48.0 } else { 32.0 };
-    let poster_w = if is_ultrawide { 200.0 } else { 184.0 };
+    let poster_w: f32 = if is_ultrawide { 200.0 } else { 184.0 };
+    let poster_h = (poster_w * 1.5).round();
 
     let mut filter_row = div()
         .flex()
@@ -149,10 +150,21 @@ pub(crate) fn render_discover_view(
 
     let content: AnyElement = if loading {
         div()
+            .w_full()
             .flex()
             .flex_wrap()
-            .gap(px(16.0))
-            .children((0..12).map(|_| skeleton_box(poster_w, (poster_w * 1.5).round())))
+            .gap_x(px(16.0))
+            .gap_y(px(22.0))
+            .children((0..12).map(|_| {
+                div()
+                    .w(px(poster_w))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(skeleton_box(poster_w, poster_h))
+                    .child(skeleton_box(poster_w * 0.78, 16.0))
+                    .child(skeleton_box(poster_w * 0.52, 13.0))
+            }))
             .into_any_element()
     } else if cards.is_empty() {
         let msg = if query.trim().is_empty() {

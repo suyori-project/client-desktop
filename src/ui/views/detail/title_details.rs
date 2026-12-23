@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Div, FontWeight, deferred, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::GetMediaResponse;
 use suyori_contracts::suyori::common::v1::{MediaDomain, WatchStatus};
 
@@ -283,15 +283,20 @@ pub(crate) fn render_title_details(
             .w_full()
             .min_h(px(hero_h))
             .relative()
-            .overflow_hidden()
             .bg(THEME.canvas_subtle)
-            .child(div().absolute().inset_0().child(artwork_image(
-                cache,
-                backdrop.as_deref(),
-                domain,
-            )))
-            .child(div().absolute().inset_0().bg(scrim_hero_left()))
-            .child(div().absolute().inset_0().bg(scrim_hero_bottom()))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(div().absolute().inset_0().child(artwork_image(
+                        cache,
+                        backdrop.as_deref(),
+                        domain,
+                    )))
+                    .child(div().absolute().inset_0().bg(scrim_hero_left()))
+                    .child(div().absolute().inset_0().bg(scrim_hero_bottom())),
+            )
             .child(
                 div()
                     .absolute()
@@ -400,6 +405,7 @@ pub(crate) fn render_title_details(
                             .child(
                                 div()
                                     .id("detail-hero-actions")
+                                    .relative()
                                     .pt(px(12.0))
                                     .flex()
                                     .flex_wrap()
@@ -408,11 +414,22 @@ pub(crate) fn render_title_details(
                                     .child(primary_cta)
                                     .child(status_pill)
                                     .child(score_pill)
-                                    .child(edit_btn),
-                            )
-                            .when_some(active_popover, |d, pop| {
-                                d.child(div().pt(px(8.0)).child(pop))
-                            }),
+                                    .child(edit_btn)
+                                    .when_some(active_popover, |d, pop| {
+                                        d.child(
+                                            deferred(
+                                                div()
+                                                    .id("detail-active-popover-anchor")
+                                                    .absolute()
+                                                    .top_full()
+                                                    .left_0()
+                                                    .pt(px(8.0))
+                                                    .child(pop),
+                                            )
+                                            .with_priority(20),
+                                        )
+                                    }),
+                            ),
                     ),
             );
 
