@@ -109,7 +109,17 @@ jobs:
               for notice in audit.NOTICES:
                   assert (rt / "licenses/media" / notice).is_file(), f"missing {platform} {notice}"
               if platform == "linux":
-                  assert (rt / "appimage-runtime").is_file(), "missing appimage-runtime"
+                  appimage_rt = Path("archives/runtime-x86_64")
+                  assert appimage_rt.is_file(), "missing archives/runtime-x86_64"
+                  pinned_rt = {
+                      n: d
+                      for d, n, _ in (
+                          line.split() for line in lock.read_text().splitlines()
+                      )
+                  }
+                  assert (
+                      audit.sha256(appimage_rt) == pinned_rt[appimage_rt.name]
+                  ), "appimage runtime hash mismatch"
                   hdr = subprocess.check_output(["objdump", "-p", str(rt / lib)], text=True)
                   live = {n.lower() for n in re.findall(r"NEEDED\s+(\S+)", hdr)}
                   assert live and live <= allowed, f"live linux libs mismatch: {live - allowed}"
