@@ -1,4 +1,4 @@
-//! Suyori's native desktop controller, window and libmpv player.
+//! Suyori's native GPUI desktop controller, declarative UI, and zero-copy `libmpv` player.
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -9,11 +9,8 @@ pub use suyori_contracts;
 
 pub mod app;
 pub mod error;
-#[path = "video/mpv_render.rs"]
-mod mpv_render;
+mod ui;
 mod video;
-mod window;
-
-pub use window::{Settings, run, verify_compositor, verify_stream};
 
 pub use error::DesktopError;
+pub use ui::{Settings, run, verify_compositor, verify_stream};

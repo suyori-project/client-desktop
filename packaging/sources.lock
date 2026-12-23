@@ -13,3 +13,8 @@ bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd  mpv.tar.gz  ht
 75967a8288ff16044a86d1af462b96d2e75c435937efb75f2bb4102ab0382f29  Vulkan-Headers.tar.gz  https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/74d8a6cb930c68ef617b202c3ff3c59d919e086b
 70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0  fuse.tar.xz  https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz
 db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3  squashfuse.tar.gz  https://codeload.github.com/vasi/squashfuse/tar.gz/refs/tags/0.5.2
+3fc77a44b18ab866009575675fb0cfd0c2953677d78d78e99b787f898c8b0d4b  shaderc.tar.gz  https://codeload.github.com/google/shaderc/tar.gz/refs/tags/v2026.5
+74806a9792383a064bff66be49fa205aaef241a13b4fb517ccb3a41b0a089413  glslang.tar.gz  https://codeload.github.com/KhronosGroup/glslang/tar.gz/d1af4663be4afac702c852479b233a93272165b9
+392a1bdee677e72186fa1bebca50231bc66a3c266ea3288a8aec5f2ff61e0074  SPIRV-Headers.tar.gz  https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/fb1379425b16e58dcbdda7be0f8604a7f5cdce78
+a8dc95612d2d8f75b3b5a71030043f3bfb72e5038c446d6ca49a997b50482521  SPIRV-Tools.tar.gz  https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/bae21b0eccf2959ae63addd37723403a30eb1070
+b18cbcbc564ba21853e2d77956de949157cf70cf50928a7f97a5287e70494093  SPIRV-Cross.tar.gz  https://codeload.github.com/KhronosGroup/SPIRV-Cross/tar.gz/refs/tags/vulkan-sdk-1.4.370.0

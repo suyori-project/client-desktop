@@ -51,9 +51,14 @@ def verify(platform, directory, proof):
     if (
         result.get("seamless_scene_graph_verified") is not True
         or playback["backend"] != ("windows" if windows else "wayland")
+        or (windows and playback.get("zero_copy_transport") != "windows-d3d11-shared-device")
+        or playback.get("cpu_readbacks_in_render_path") != 0
+        or playback.get("child_windows") != 0
+        or playback.get("video_resizes", 0) < 1
         or playback["mpv_version"] != "mpv v" + media["builds"]["mpv"]["version"]
         or playback["ffmpeg_version"] != media["builds"]["ffmpeg"]["version"]
         or playback["moving_pixels"] <= 120
+        or playback.get("overlay_alpha_blended_moving_pixels", 0) <= 40
         or playback["styled_subtitle_pixels"] <= 80
         or not math.isclose(playback["after_seek"], 9, abs_tol=0.25)
         or playback["position_seconds"] <= playback["after_seek"]

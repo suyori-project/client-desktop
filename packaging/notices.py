@@ -72,6 +72,8 @@ def rust_notices(platform, output):
                 # without republishing their repository-wide license text.
                 if "Apache-2.0" in license_id:
                     texts.append(next(Path("vendor").glob("serde-*/LICENSE-APACHE")))
+                elif "MIT" in license_id:
+                    texts.append(next(Path("vendor").glob("serde-*/LICENSE-MIT")))
                 elif license_id == "BSL-1.0":
                     texts.append(next(Path("vendor").glob("error-code-*/LICENSE")))
                 elif license_id == "CC0-1.0":

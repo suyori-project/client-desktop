@@ -1,6 +1,6 @@
-# GPUI + libmpv Zero-Copy GPU Composition Prototype
+# GPUI + libmpv Zero-Copy GPU Composition Architecture
 
-This document records the architecture, pinned versions, licensing audit, Nix build path, and migration risks validated by [`crates/gpui-prototype`](../crates/gpui-prototype) for moving `client-desktop` from `eframe`/`egui` to GPUI.
+This document records the architecture, pinned versions, licensing audit, Nix build path, and risk mitigations promoted into [`src/video/`](../src/video) for `suyori-desktop`'s GPUI + `libmpv` video engine.
 
 ## 1. Framework Selection (`bite-gpui` vs. Upstream `zed-industries/gpui`)
 
@@ -18,26 +18,28 @@ The prototype uses **`bite-gpui` `1.25.203`** (`Apache-2.0`, published on crates
 
 ## 2. Zero-Copy GPU Composition Architecture
 
-Both platforms uphold strict invariants enforced across [`crates/gpui-prototype/src`](../crates/gpui-prototype/src):
+Both platforms uphold strict invariants enforced across [`src/video/`](../src/video):
 
 - **Zero child windows:** `libmpv` always runs with `vo=libmpv`, `hwdec=auto-safe`, `sub-ass=yes`, and `embeddedfonts=yes` (never `wid`, `HWND`, `XID`, or Wayland subsurfaces).
-- **Zero per-frame CPU pixel readbacks in live playback:** video frames stay GPU-resident from decode through final GPUI presentation. If no zero-copy GPU sharing path succeeds, initialization fails closed (`PrototypeError::GpuInterop`). Frame capture via `Window::render_to_image()` exists strictly inside `--probe-compositor`.
-- **Single-pass GPUI overlays:** opaque and semi-transparent GPUI elements render above `gpu_canvas` in the same GPU render pass, proving real alpha-blending over live video frames.
-- **Strict `unsafe` isolation:** all C-ABI FFI and graphics interop lives under [`crates/gpui-prototype/src/interop/`](../crates/gpui-prototype/src/interop/) with `// SAFETY:` annotations; every non-interop module declares `#![forbid(unsafe_code)]`, `#![warn(missing_docs)]`, and `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]`.
+- **Zero per-frame CPU pixel readbacks in live playback:** video frames stay GPU-resident from decode through final GPUI presentation. If no zero-copy GPU sharing path succeeds, initialization fails closed (`DesktopError::GpuInterop`). Frame capture via `Window::render_to_image()` exists strictly inside `--probe-compositor`.
+- **Event-driven frame pacing:** `mpv_set_wakeup_callback` and `mpv_render_context_set_update_callback` coalesce signals into a GPUI async channel so idle or paused windows perform zero unconditional vsync polling.
+- **GPU device-loss recovery:** [`VideoPlayer::paint`](../src/video/player.rs) compares GPUI's live `wgpu::Device` (`Arc::ptr_eq`) or `ID3D11Device` pointer on every frame and cleanly rebuilds the bridge and `mpv_render_context` if the GPU resets.
+- **Single-pass GPUI overlays:** opaque and semi-transparent GPUI HUD elements render above `gpu_canvas` in the same GPU render pass, proving real alpha-blending over live video frames.
+- **Strict `unsafe` isolation:** all C-ABI FFI and graphics interop lives strictly inside `src/video/` FFI modules with `// SAFETY:` annotations; every non-FFI module declares `#![forbid(unsafe_code)]`, `#![warn(missing_docs)]`, and `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]`.
 
 ### Linux Wayland (`wgpu`/Vulkan + offscreen EGL/OpenGL)
 
-`libmpv 0.42.0` exposes `MPV_RENDER_API_TYPE_OPENGL` (and `d3d11` on Windows), with no native `MPV_RENDER_API_TYPE_VULKAN` render API yet. [`LinuxBridge`](../crates/gpui-prototype/src/interop/linux_bridge.rs) queries GPUI's `wgpu::Device` via `wgpu::Device::as_hal::<wgpu::hal::api::Vulkan>()` to identify the physical GPU's DRM render node (or CPU software Vulkan device), opens a matching offscreen EGL + OpenGL 3.3 Core context (`EGL_PLATFORM_DEVICE_EXT` / `EGL_PLATFORM_SURFACELESS_MESA`), and maintains a double-buffered GPU-resident ring (`SLOTS = 2`) using three zero-copy tiers in order:
+`libmpv 0.42.0` exposes `MPV_RENDER_API_TYPE_OPENGL` (and `d3d11` on Windows), with no native `MPV_RENDER_API_TYPE_VULKAN` render API yet. [`LinuxBridge`](../src/video/linux_bridge.rs) queries GPUI's `wgpu::Device` via `wgpu::Device::as_hal::<wgpu::hal::vulkan::Api>()` to identify the physical GPU's DRM render node (or CPU software Vulkan device), opens a matching offscreen EGL + OpenGL 3.3 Core context (`EGL_PLATFORM_DEVICE_EXT` / `EGL_PLATFORM_SURFACELESS_MESA`), and maintains a triple-buffered GPU-resident ring (`SLOTS = 3`) using three zero-copy tiers in order:
 
 1. **`wayland-egl-dmabuf`:** `glTexImage2D` (`GL_RGBA8`) -> `EGL_MESA_image_dma_buf_export` -> GPUI `DmaBufHandle` -> `gpu.paint_surface()`. Used on Mesa `llvmpipe`/`lavapipe` and Intel.
 2. **`wayland-vk-dmabuf`:** Vulkan `vkCreateImage` with explicit DRM format modifier (`VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT`, trying tiled modifiers first for discrete GPU FBO compatibility, then `DRM_FORMAT_MOD_LINEAR`) -> `vkGetMemoryFdKHR(DMA_BUF_EXT)` -> `EGL_EXT_image_dma_buf_import` + `glEGLImageTargetTexture2DOES` FBO -> GPUI `DmaBufHandle`. Verified on NVIDIA RTX (with zero-copy `nvdec`, `pixel_format=cuda`, `hw_pixel_format=p010`) and AMD RADV.
-3. **`wayland-vk-gl-opaque-fd`:** Vulkan `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT` -> `GL_EXT_memory_object_fd` (`glImportMemoryFdEXT`, `glTexStorageMem2DEXT`) FBO + `wgpu::Device::create_texture_from_hal` -> GPUI `WgpuImportedTexture` (`gpu.paint_texture()`). Works without `/dev/udmabuf` when drivers expose opaque-FD sharing.
+3. **`wayland-vk-gl-opaque-fd`:** Vulkan `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT` transitioned out of `VK_IMAGE_LAYOUT_UNDEFINED` at ring-slot allocation time -> `GL_EXT_memory_object_fd` (`glImportMemoryFdEXT`, `glTexStorageMem2DEXT`) FBO + `wgpu::Device::create_texture_from_hal` -> GPUI `WgpuImportedTexture` (`gpu.paint_texture()`). Works without `/dev/udmabuf` when drivers expose opaque-FD sharing.
 
-After each `mpv_render_context_render` call, `glFinish()` orders GL writes before Vulkan samples the shared backing memory. On viewport resize, the ring reallocates cleanly while the EGL context is current; on shutdown, `mpv_render_context_free` runs before destroying FBOs and the EGL context.
+After each `mpv_render_context_render` call, the bridge exports an `EGL_ANDROID_native_fence_sync` acquire fence (falling back to `glFinish()` when unavailable) and attaches a per-slot Linux `eventfd` release handle to `DmaBufHandle::release` so producer/consumer frames stay synchronized across the triple-buffered ring. On viewport resize, the ring reallocates cleanly while the EGL context is current; on shutdown, `mpv_render_context_free` runs before destroying FBOs and the EGL context.
 
 ### Windows (`DirectXRenderer` + `libmpv` D3D11)
 
-[`WindowsBridge`](../crates/gpui-prototype/src/interop/windows_d3d11.rs) acquires GPUI's live `ID3D11Device` from `GpuCanvasContext::gpu_device()`, passes it directly to `mpv_render_context_create` via `MPV_RENDER_API_TYPE_D3D11` (`MPV_RENDER_PARAM_D3D11_INIT_PARAMS = 21`, `render_d3d11.h`), and allocates a double-buffered ring of `DXGI_FORMAT_B8G8R8A8_UNORM` textures (`D3D11_USAGE_DEFAULT`, `D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE`).
+[`WindowsBridge`](../src/video/windows_d3d11.rs) acquires GPUI's live `ID3D11Device` from `GpuCanvasContext::gpu_device()`, passes it directly to `mpv_render_context_create` via `MPV_RENDER_API_TYPE_D3D11` (`MPV_RENDER_PARAM_D3D11_INIT_PARAMS = 21`, `render_d3d11.h`), and allocates a double-buffered ring of `DXGI_FORMAT_B8G8R8A8_UNORM` textures (`D3D11_USAGE_DEFAULT`, `D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE`).
 
 Per frame, the bridge clears immediate-context pipeline state (`ID3D11DeviceContext::ClearState()`), invokes `mpv_render_context_render` (`MPV_RENDER_PARAM_D3D11_FBO = 22`) directly into the ring slot, clears state again, and submits `DirectXSource::Texture(slot)` to GPUI's `DirectXRenderer`. Because both `libmpv` and GPUI share the same multithread-protected `ID3D11Device`, no cross-device copies or CPU staging buffers occur in live playback, and `d3d11va` zero-copy hardware decoding works natively on hardware adapters (with WARP software D3D11 supported in CI).
 
@@ -57,23 +59,23 @@ Per frame, the bridge clears immediate-context pipeline state (`ID3D11DeviceCont
 
 ## 4. Licensing, Dependency Hygiene, and Packaging Notes
 
-- **Client license:** `suyori-gpui-prototype` is licensed `GPL-3.0-or-later`, compatible with `Apache-2.0`/`MIT`/`ISC` crates and replaceable `LGPL-2.1-or-later` `libmpv` (`-Dgpl=false`).
-- **`cargo-deny check`:** Passes cleanly across Linux and Windows targets with the existing [`deny.toml`](../deny.toml) and zero new license exceptions.
-- **Forbidden direct dependencies check:** Zero `openssl`/`openssl-sys` and zero `serde_yml` anywhere in the workspace lockfile. `suyori-gpui-prototype` has no direct `chrono` dependency (uses `std::time`). However, `bite-gp-authoring`, `bite-gp-platform`, and `bite-gp-scheduler` (`1.25.203`) still pull in `chrono 0.4.46` transitively. Track removal as `bite-gpui` / upstream `gpui` converges on `jiff`.
-- **Packaged Rust notices (`packaging/notices.py`):** During the prototype phase, `Cargo.toml` sets `default-members = ["."]` and `packaging/notices.py` walks the resolved dependency graph from `suyori-desktop` so existing release packages remain unaffected. When switching the packaged app to GPUI, add an explicit notice mapping for `harfrust 0.5.2` (which declares `MIT` without an embedded `LICENSE` file in its published crate tarball).
-- **Windows packaged `libmpv-2.dll` (`packaging/media.sh`):** The existing LGPL Windows cross-build compiles mpv with `-Dgl=enabled -Dplain-gl=enabled`. Before shipping the full GPUI desktop app on Windows, add pinned `shaderc` and `spirv-cross` sources to [`packaging/sources.lock`](../packaging/sources.lock) and enable `-Dd3d11=enabled` in [`packaging/media.sh`](../packaging/media.sh) so the self-contained LGPL `libmpv-2.dll` exposes `MPV_RENDER_API_TYPE_D3D11` (the CI `Windows playback` test runtime already includes D3D11 support).
+- **Client license:** `suyori-desktop` is licensed `GPL-3.0-or-later`, compatible with `Apache-2.0`/`MIT`/`ISC`/`BSD`/`MPL-2.0`/`CC0-1.0` crates and replaceable `LGPL-2.1-or-later` `libmpv` (`-Dgpl=false`).
+- **`cargo-deny check`:** Passes cleanly across Linux and Windows targets with [`deny.toml`](../deny.toml).
+- **Forbidden direct dependencies check:** Zero `openssl`/`openssl-sys`, zero `serde_yml`, and zero direct `chrono` (all app/UI time formatting uses `time 0.3`).
+- **Packaged Rust notices (`packaging/notices.py`):** Walks the resolved dependency graph for both Linux and Windows targets with Apache-2.0 and MIT notice fallbacks for workspace crates without per-crate license files (such as `harfrust 0.5.2`).
+- **Windows packaged `libmpv-2.dll` (`packaging/media.sh`):** Cross-builds static pinned `shaderc` and `SPIRV-Cross` into LGPL `libmpv-2.dll` with `-Dd3d11=enabled`, audited for `HAVE_D3D11: 1` by [`packaging/audit.py`](../packaging/audit.py).
 
 ## 5. Nix Flake Build & Development Path
 
 [`flake.nix`](../flake.nix) exposes:
 
-- `nix build .#gpui-prototype` (and `nix flake check`) — builds and unit-tests `suyori-gpui-prototype` with `wrapProgram` providing `LD_LIBRARY_PATH` for `mpv-unwrapped`, `wayland`, `libxkbcommon`, `vulkan-loader`, `libglvnd`, `fontconfig`, `freetype`, and `libxcb`.
-- `nix develop` — interactive shell with `rustc`, `cargo`, `rustfmt`, `clippy`, `cargo-deny`, `weston`, `ffmpeg`, `jq`, and all GPUI/`libmpv` native libraries pre-wired.
+- `nix build` (and `nix flake check`) — builds and unit-tests `suyori-desktop` with `wrapProgram` providing `LD_LIBRARY_PATH` for `mpv-unwrapped`, `wayland`, `libxkbcommon`, `vulkan-loader`, `libglvnd`, `fontconfig`, `freetype`, and `libxcb`.
+- `nix develop` — interactive shell with `rustc`, `cargo`, `rustfmt`, `clippy`, `cargo-deny`, `labwc`, `weston`, `ffmpeg`, `jq`, and all GPUI/`libmpv` native libraries pre-wired.
 
 ```sh
 nix develop
 bash tests/media/make.sh target/probe.mkv
-bash tests/media/wayland.sh target/debug/suyori-gpui-prototype --probe-compositor target/probe.mkv
+SUYORI_WAYLAND_COMPOSITOR=labwc bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor target/probe.mkv
 ```
 
 ## 6. Risk Assessment & Fallback Mitigation

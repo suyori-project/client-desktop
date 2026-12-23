@@ -2,13 +2,18 @@
 #![forbid(unsafe_code)]
 
 mod auth;
+mod discovery;
 mod library;
+mod library_ext;
 mod loopback;
 mod playback;
+mod profiles;
 mod watch;
 
 pub use auth::{DeviceLoginPollOutcome, PendingOidcLogin};
+pub use discovery::PlaybackResolution;
 pub use library::{EpisodeProgressInput, LibraryUpdateOutcome};
+pub use library_ext::LibraryEditInput;
 pub use loopback::{LoopbackCallbackListener, LoopbackCallbackResult};
 pub use playback::{ActivePlaybackSession, PlaybackProgress, SkipSegmentTrigger};
 
@@ -17,11 +22,13 @@ use std::collections::BTreeMap;
 use suyori_client_core::capabilities::desktop_libmpv;
 use suyori_client_core::client::SuyoriClient;
 use suyori_client_core::offline_queue::OfflineProgressQueue;
+use suyori_client_core::playback::PlaybackAttempt;
 use suyori_client_core::session::SessionTracker;
 use suyori_client_core::watch_together::WatchTogetherClockSync;
 use suyori_contracts::connectrpc::client::ClientTransport;
 use suyori_contracts::suyori::api::v1::{
-    GetLayoutRequest, ListProfilesRequest, Profile, RenderedShelf, UserAccount, WatchTogetherRoom,
+    GetLayoutRequest, ListProfilesRequest, Profile, RenderedShelf, TrackerProvider, UserAccount,
+    WatchTogetherRoom,
 };
 use suyori_contracts::suyori::common::v1::ClientCapabilities;
 
@@ -36,9 +43,11 @@ pub struct DesktopAppController<T> {
     session: Option<SessionTracker>,
     account: Option<UserAccount>,
     profiles: Vec<Profile>,
+    available_trackers: Vec<TrackerProvider>,
     active_profile_id: Option<String>,
     offline_queue: OfflineProgressQueue,
     active_playback: Option<ActivePlaybackSession>,
+    active_attempt: Option<PlaybackAttempt>,
     active_room: Option<WatchTogetherRoom>,
     watch_together_sync: WatchTogetherClockSync,
 }
@@ -60,9 +69,11 @@ where
             session: None,
             account: None,
             profiles: Vec::new(),
+            available_trackers: Vec::new(),
             active_profile_id: None,
             offline_queue: OfflineProgressQueue::new(),
             active_playback: None,
+            active_attempt: None,
             active_room: None,
             watch_together_sync: WatchTogetherClockSync::default(),
         }
@@ -102,9 +113,20 @@ where
         &self.profiles
     }
 
+    /// Access configured tracker providers available for self-service OAuth linking.
+    pub fn available_trackers(&self) -> &[TrackerProvider] {
+        &self.available_trackers
+    }
+
     /// Return the currently selected profile identifier.
     pub fn active_profile_id(&self) -> Option<&str> {
         self.active_profile_id.as_deref()
+    }
+
+    /// Return the currently selected [`Profile`], if any.
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let id = self.active_profile_id.as_deref()?;
+        self.profiles.iter().find(|p| p.profile_id == id)
     }
 
     /// Access the [`OfflineProgressQueue`].
@@ -146,6 +168,7 @@ where
             .into_owned();
 
         self.profiles = resp.profiles;
+        self.available_trackers = resp.available_trackers;
         if self.active_profile_id.is_none()
             && let Some(default_profile) = self
                 .profiles
@@ -223,7 +246,7 @@ where
         Ok(by_placement)
     }
 
-    fn require_active_profile_id(&self) -> Result<&str, DesktopError> {
+    pub(crate) fn require_active_profile_id(&self) -> Result<&str, DesktopError> {
         self.active_profile_id.as_deref().ok_or_else(|| {
             DesktopError::InvalidState(
                 "no active profile selected; call load_profiles() first".to_owned(),

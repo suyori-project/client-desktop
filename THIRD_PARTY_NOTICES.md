@@ -8,10 +8,11 @@ Both platform builds use the same [source manifest](packaging/sources.lock) and 
 
 | Component | Build and applicable notices |
 |---|---|
-| [mpv 0.42.0](https://github.com/mpv-player/mpv/blob/v0.42.0/Copyright) | Shared library with `-Dlibmpv=true -Dcplayer=false -Dgpl=false -Dgl=enabled -Dplain-gl=enabled`. The LGPL build excludes the GPL-only sources. See `licenses/media/mpv/Copyright` and `LICENSE.LGPL` for the project’s license terms and exceptions. |
+| [mpv 0.42.0](https://github.com/mpv-player/mpv/blob/v0.42.0/Copyright) | Shared library with `-Dlibmpv=true -Dcplayer=false -Dgpl=false -Dgl=enabled -Dplain-gl=enabled`, plus `-Dshaderc=enabled -Dspirv-cross=enabled -Dd3d11=enabled` on Windows. The LGPL build excludes the GPL-only sources. See `licenses/media/mpv/Copyright` and `LICENSE.LGPL` for the project's license terms and exceptions. |
 | [FFmpeg 8.1.3](https://ffmpeg.org/legal.html) | Statically linked into libmpv with `--disable-gpl --disable-version3 --disable-nonfree --disable-autodetect --enable-libdav1d --enable-zlib`. The generated license must be LGPL version 2.1 or later. Linux uses GnuTLS and Windows uses Schannel. |
 | libass 0.17.5 | ISC. Assembly enabled. Uses Fontconfig on Linux and DirectWrite on Windows. |
 | libplacebo 7.387.0 and FriBidi 1.0.18 | LGPL 2.1 or later. |
+| shaderc v2026.5, SPIRV-Cross, glslang, SPIRV-Tools and SPIRV-Headers | Statically linked into Windows `libmpv-2.dll` for native D3D11 zero-copy rendering. Licensed under Apache-2.0, MIT, and BSD licenses; see `licenses/media/`. |
 | dav1d 1.5.3, HarfBuzz 15.2.0, FreeType 2.15.0, zlib 1.4, fast_float and Vulkan headers | See the project-specific copyright notices in `licenses/media/`. Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved. |
 | Platform support | Linux uses the AppImage type-2 runtime dated 2025-11-08. Its license and the libfuse and squashfuse notices are included. Windows includes the MinGW-w64 and GCC runtime notices. |
 
@@ -19,12 +20,10 @@ No media source patches are applied. Build scripts select static or shared linka
 
 The Nix package uses the media libraries provided by Nixpkgs. Its own versions, options and Nixpkgs revision are in `share/doc/suyori-desktop/nix-runtime.json`. The portable build flags above apply only to the AppImage and ZIP.
 
-## Rust and fonts
+## Rust, UI framework, and icons
 
-The portable packages include the target's Cargo dependency inventory and license texts in `licenses/rust.txt`. These cover the public client library and contracts, ConnectRPC, Tokio, eframe, egui, glow, rustls, AWS-LC and other dependencies. The default UI fonts include [Hack](licenses/fonts/Hack-Regular.txt), [Ubuntu](licenses/fonts/UFL.txt), [Noto Emoji](licenses/fonts/OFL.txt) and the [emoji icon font](licenses/fonts/emoji-icon-font-mit-license.txt).
-
-The workspace prototype crate ([`crates/gpui-prototype`](crates/gpui-prototype), not yet included in the AppImage or portable ZIP) additionally depends on `bite-gpui` 1.25.203 (Apache-2.0), `wgpu` 30.0.2 (MIT OR Apache-2.0), `ash` 0.38 (MIT OR Apache-2.0, Linux), and `windows` 0.62 (MIT OR Apache-2.0, Windows), audited via [`deny.toml`](deny.toml) and documented in [`docs/gpui-prototype.md`](docs/gpui-prototype.md).
+The portable packages include the target's Cargo dependency inventory and license texts in `licenses/rust.txt`. These cover the public client library and contracts, ConnectRPC, Tokio, `bite-gpui` 1.25.203 (Apache-2.0), `wgpu` 30 (MIT OR Apache-2.0), `ash` 0.38 (MIT OR Apache-2.0, Linux), `windows` 0.62 (MIT OR Apache-2.0, Windows), `rustls`, AWS-LC, and other dependencies audited via [`deny.toml`](deny.toml). Embedded monochrome vector UI icons are based on [Lucide](https://lucide.dev) (ISC).
 
 ## Playback test dependencies
 
-The Windows test runner downloads [mpv and FFmpeg](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) and [Mesa](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2) using the SHA-256 digests in [windows.ps1](tests/media/windows.ps1). The FFmpeg executable includes GPL, version 3, libx265 and libass support. It generates local media with an attached font. The test binaries, media and font stay on the test runner. The portable ZIP test loads the packaged libmpv and supplies only a test OpenGL driver in the disposable extraction directory.
+The Windows test runner downloads [mpv and FFmpeg](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) using the SHA-256 digests in [windows.ps1](tests/media/windows.ps1). The FFmpeg executable includes GPL, version 3, libx265 and libass support. It generates local media with an attached font. The test binaries, media and font stay on the test runner. The portable ZIP test loads the packaged `libmpv-2.dll` and composites directly over Windows Direct3D 11.

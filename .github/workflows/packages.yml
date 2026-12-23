@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   RUSTUP_TOOLCHAIN: "1.100.1"
   PYTHONDONTWRITEBYTECODE: "1"
@@ -28,16 +33,37 @@ jobs:
           package=$(nix build --no-link --print-out-paths --no-write-lock-file)
           "$package/bin/suyori-desktop" --version
           "$package/bin/suyori-desktop" --capabilities | jq -e '.playerEngine == "libmpv"'
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
       - name: Prepare source and license inputs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends squashfs-tools weston ffmpeg \
-            fonts-dejavu-core libgl1-mesa-dri libegl1 libasound2t64 libgnutls30t64
+          sudo apt-get install -y --no-install-recommends squashfs-tools labwc ffmpeg \
+            fonts-dejavu-core libgl1-mesa-dri libegl1 mesa-vulkan-drivers libvulkan1 \
+            libasound2t64 libgnutls30t64 pkg-config libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev libwayland-dev
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash packaging/source.sh "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
           sha256sum suyori-desktop-source.tar.gz > SHA256SUMS-source
+      - name: Restore cached audited native media libraries on non-tag builds
+        id: native-media-cache
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/native/linux/runtime
+            ${{ runner.temp }}/native/windows/runtime
+          key: native-media-v1-${{ hashFiles('packaging/sources.lock', 'packaging/Containerfile', 'packaging/media.sh', 'packaging/build-media.sh', 'packaging/audit.py') }}
       - name: Build and audit both media libraries from pinned source
+        if: steps.native-media-cache.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/release/source
         run: |
           bash packaging/build-media.sh "$RUNNER_TEMP/native" > "$RUNNER_TEMP/build.log" 2>&1 || {
@@ -45,6 +71,50 @@ jobs:
             exit 1
           }
           grep '^Audited ' "$RUNNER_TEMP/build.log"
+      - name: Save audited native media libraries to cache
+        if: github.ref_type != 'tag' && steps.native-media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/native/linux/runtime
+            ${{ runner.temp }}/native/windows/runtime
+          key: native-media-v1-${{ hashFiles('packaging/sources.lock', 'packaging/Containerfile', 'packaging/media.sh', 'packaging/build-media.sh', 'packaging/audit.py') }}
+      - name: Verify cached media libraries and audit receipts
+        if: steps.native-media-cache.outputs.cache-hit == 'true'
+        working-directory: ${{ runner.temp }}/release/source
+        run: |
+          python3 - "$RUNNER_TEMP/native" <<'PY'
+          import json, re, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "packaging")
+          import audit
+
+          native = Path(sys.argv[1])
+          lock = Path("packaging/sources.lock")
+          lock_hash = audit.sha256(lock)
+          for platform, lib, allowed in [
+              ("linux", "libmpv.so.2", audit.LINUX_LIBS),
+              ("windows", "libmpv-2.dll", audit.WINDOWS_LIBS),
+          ]:
+              rt = native / platform / "runtime"
+              assert (rt / "sources.lock").read_bytes() == lock.read_bytes(), f"{platform} lock mismatch"
+              receipt = json.loads((rt / "media-audit.json").read_text())
+              assert receipt["platform"] == platform
+              assert receipt["library"] == lib
+              assert receipt["sources"] == lock_hash
+              actual_hash = audit.sha256(rt / lib)
+              assert receipt["sha256"] == actual_hash, f"{platform} binary hash mismatch"
+              linked = set(receipt["system_libraries"])
+              assert linked and linked <= allowed, f"{platform} unexpected libs: {linked - allowed}"
+              for notice in audit.NOTICES:
+                  assert (rt / "licenses/media" / notice).is_file(), f"missing {platform} {notice}"
+              if platform == "linux":
+                  assert (rt / "appimage-runtime").is_file(), "missing appimage-runtime"
+                  hdr = subprocess.check_output(["objdump", "-p", str(rt / lib)], text=True)
+                  live = {n.lower() for n in re.findall(r"NEEDED\s+(\S+)", hdr)}
+                  assert live and live <= allowed, f"live linux libs mismatch: {live - allowed}"
+              print(f"Verified cached {platform} {lib} {actual_hash}")
+          PY
       - name: Launch AppImage, measure playback and verify repeatable assembly
         working-directory: ${{ runner.temp }}/release/source
         run: bash packaging/linux.sh "$RUNNER_TEMP/native"

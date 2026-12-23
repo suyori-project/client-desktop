@@ -19,7 +19,6 @@
             fileset = lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
-              ./crates
               ./src
               ./tests
               ./licenses
@@ -45,6 +44,7 @@
             }
           );
           gpuiBuildInputs = [
+            pkgs.aws-lc
             pkgs.fontconfig
             pkgs.freetype
             pkgs.libxkbcommon
@@ -70,13 +70,11 @@
             version = (lib.importTOML ./Cargo.toml).package.version;
             src = workspaceSrc;
             inherit cargoLock;
-            cargoBuildFlags = [ "-p" "suyori-desktop" ];
-            cargoTestFlags = [ "-p" "suyori-desktop" ];
             nativeBuildInputs = [
               pkgs.makeWrapper
               pkgs.pkg-config
             ];
-            buildInputs = [ pkgs.aws-lc ];
+            buildInputs = gpuiBuildInputs;
             postInstall = ''
               mkdir -p "$out/share/doc/suyori-desktop"
               cp -r licenses LICENSE THIRD_PARTY_NOTICES.md "$out/share/doc/suyori-desktop/"
@@ -84,40 +82,10 @@
               install -Dm644 packaging/suyori-desktop.desktop "$out/share/applications/suyori-desktop.desktop"
               install -Dm644 packaging/suyori-desktop.svg "$out/share/icons/hicolor/scalable/apps/suyori-desktop.svg"
               wrapProgram "$out/bin/suyori-desktop" \
-                --prefix LD_LIBRARY_PATH : ${
-                  lib.makeLibraryPath [
-                    pkgs.mpv-unwrapped
-                    pkgs.wayland
-                    pkgs.libxkbcommon
-                    pkgs.libglvnd
-                  ]
-                }
-            '';
-            meta = {
-              mainProgram = "suyori-desktop";
-              license = lib.licenses.gpl3Plus;
-              platforms = [ system ];
-            };
-          };
-
-          gpui-prototype = pkgs.rustPlatform.buildRustPackage {
-            pname = "suyori-gpui-prototype";
-            version = (lib.importTOML ./crates/gpui-prototype/Cargo.toml).package.version;
-            src = workspaceSrc;
-            inherit cargoLock;
-            cargoBuildFlags = [ "-p" "suyori-gpui-prototype" ];
-            cargoTestFlags = [ "-p" "suyori-gpui-prototype" ];
-            nativeBuildInputs = [
-              pkgs.makeWrapper
-              pkgs.pkg-config
-            ];
-            buildInputs = gpuiBuildInputs;
-            postInstall = ''
-              wrapProgram "$out/bin/suyori-gpui-prototype" \
                 --prefix LD_LIBRARY_PATH : ${gpuiRuntimePath}
             '';
             meta = {
-              mainProgram = "suyori-gpui-prototype";
+              mainProgram = "suyori-desktop";
               license = lib.licenses.gpl3Plus;
               platforms = [ system ];
             };
@@ -150,6 +118,7 @@
               pkgs.rustfmt
               pkgs.clippy
               pkgs.cargo-deny
+              pkgs.labwc
               pkgs.weston
               pkgs.ffmpeg
               pkgs.jq
@@ -172,7 +141,6 @@
 
       checks = forLinux (system: {
         desktop = self.packages.${system}.default;
-        gpui-prototype = self.packages.${system}.gpui-prototype;
       });
     };
 }

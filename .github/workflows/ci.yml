@@ -50,32 +50,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            weston labwc libmpv2 ffmpeg fonts-dejavu-core libgl1-mesa-dri libegl1 \
+            labwc libmpv2 ffmpeg fonts-dejavu-core libgl1-mesa-dri libegl1 \
             mesa-vulkan-drivers libvulkan1 jq pkg-config \
             libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb1-dev libxcb-xkb-dev libwayland-dev
       - run: cargo build --workspace --locked
-      - name: Check HEVC Main 10, styled subtitles, seek and teardown (desktop)
-        run: |
-          bash tests/media/make.sh "$RUNNER_TEMP/probe.mkv"
-          for attempt in 1 2 3; do
-            echo "Verifying compositor session $attempt"
-            bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/probe.mkv"
-          done
-      - name: Reject missing subtitles (desktop)
-        run: |
-          ffmpeg -loglevel error -i "$RUNNER_TEMP/probe.mkv" -t 2 -map 0:v -c copy "$RUNNER_TEMP/bare.mkv"
-          if bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/bare.mkv" > "$RUNNER_TEMP/negative.json"; then
-            exit 1
-          fi
-          jq -e '.seamless_scene_graph_verified == false' "$RUNNER_TEMP/negative.json"
       - name: Check GPUI zero-copy Wayland composition, alpha overlay, resize, subtitles, and seek
         env:
           SUYORI_WAYLAND_COMPOSITOR: labwc
         run: |
+          bash tests/media/make.sh "$RUNNER_TEMP/probe.mkv"
           for attempt in 1 2 3; do
             echo "Verifying GPUI zero-copy Wayland session $attempt"
-            bash tests/media/wayland.sh target/debug/suyori-gpui-prototype --probe-compositor "$RUNNER_TEMP/probe.mkv" | tee "$RUNNER_TEMP/gpui-$attempt.json"
+            bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/probe.mkv" | tee "$RUNNER_TEMP/gpui-$attempt.json"
             jq -e '
               .seamless_scene_graph_verified == true
               and .playback.backend == "wayland"
@@ -87,11 +74,12 @@ jobs:
               and .playback.styled_subtitle_pixels > 80
             ' "$RUNNER_TEMP/gpui-$attempt.json" > /dev/null
           done
-      - name: Reject missing subtitles (GPUI prototype)
+      - name: Reject missing subtitles
         env:
           SUYORI_WAYLAND_COMPOSITOR: labwc
         run: |
-          if bash tests/media/wayland.sh target/debug/suyori-gpui-prototype --probe-compositor "$RUNNER_TEMP/bare.mkv" > "$RUNNER_TEMP/gpui-negative.json"; then
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/probe.mkv" -t 2 -map 0:v -c copy "$RUNNER_TEMP/bare.mkv"
+          if bash tests/media/wayland.sh target/debug/suyori-desktop --probe-compositor "$RUNNER_TEMP/bare.mkv" > "$RUNNER_TEMP/gpui-negative.json"; then
             exit 1
           fi
           jq -e '.seamless_scene_graph_verified == false' "$RUNNER_TEMP/gpui-negative.json"
@@ -110,20 +98,12 @@ jobs:
       - name: Install checksum-pinned test runtimes
         shell: pwsh
         run: ./tests/media/windows.ps1
-      - name: Check HEVC Main 10, styled subtitles, seek and teardown (desktop)
-        shell: bash
-        env:
-          GALLIUM_DRIVER: llvmpipe
-          LIBGL_ALWAYS_SOFTWARE: 1
-        run: |
-          export PATH="$PWD/target/debug:$PATH"
-          bash tests/media/make.sh target/probe.mkv "C:/Windows/Fonts/arial.ttf"
-          timeout 90 target/debug/suyori-desktop.exe --probe-compositor target/probe.mkv
       - name: Check GPUI zero-copy Windows D3D11 composition, alpha overlay, resize, subtitles, and seek
         shell: bash
         run: |
           export PATH="$PWD/target/debug:$PATH"
-          timeout 90 target/debug/suyori-gpui-prototype.exe --probe-compositor target/probe.mkv | tee target/gpui-windows.json
+          bash tests/media/make.sh target/probe.mkv "C:/Windows/Fonts/arial.ttf"
+          timeout 90 target/debug/suyori-desktop.exe --probe-compositor target/probe.mkv | tee target/gpui-windows.json
           jq -e '
             .seamless_scene_graph_verified == true
             and .playback.backend == "windows"
@@ -135,12 +115,12 @@ jobs:
             and .playback.overlay_alpha_blended_moving_pixels > 40
             and .playback.styled_subtitle_pixels > 80
           ' target/gpui-windows.json > /dev/null
-      - name: Reject missing subtitles (GPUI prototype)
+      - name: Reject missing subtitles
         shell: bash
         run: |
           export PATH="$PWD/target/debug:$PATH"
           ffmpeg.exe -loglevel error -i target/probe.mkv -t 2 -map 0:v -c copy target/bare.mkv
-          if timeout 90 target/debug/suyori-gpui-prototype.exe --probe-compositor target/bare.mkv > target/gpui-windows-negative.json; then
+          if timeout 90 target/debug/suyori-desktop.exe --probe-compositor target/bare.mkv > target/gpui-windows-negative.json; then
             exit 1
           fi
           jq -e '.seamless_scene_graph_verified == false' target/gpui-windows-negative.json
