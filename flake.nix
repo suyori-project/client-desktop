@@ -31,8 +31,8 @@
           cargoLock = {
             lockFile = ./Cargo.lock;
             outputHashes = {
-              "suyori-client-core-0.1.0" = "sha256-3M7/gu1naIqVLkV7Eyko69qJOaRhnqGwpJweIdDBpoE=";
-              "suyori-contracts-0.1.0" = "sha256-6MNwmmsVy1nvMdMHTeZkfR44mhlSYH4pIpw8V4/8G7o=";
+              "suyori-client-core-0.1.0" = "sha256-cdnt98xZR9JcNZWxWi/iqqxaj6J5nESKwtzcqWTjUBU=";
+              "suyori-contracts-0.1.0" = "sha256-M/kMKQMYrw6ytY99pROpG5mWyjtqZkUVpXUWYYvNYTw=";
             };
           };
           runtime = pkgs.writeText "nix-runtime.json" (

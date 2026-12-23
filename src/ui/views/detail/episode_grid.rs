@@ -124,7 +124,11 @@ pub(crate) fn episode_visual_state(
     let entry = details.media.profile_entry.as_option();
     let watched = entry.is_some_and(|e| {
         e.watched_episode_ids.iter().any(|id| id == ep_id)
-            || (e.progress_count > 0 && ep.episode_ref.episode_number <= e.progress_count)
+            || (e.progress_count > 0
+                && ep
+                    .episode_ref
+                    .episode_number
+                    .is_some_and(|n| n <= e.progress_count))
     });
     let is_next_up = next_ep_id.is_some_and(|id| id == ep_id) && !watched;
     let now_ts = OffsetDateTime::now_utc().unix_timestamp();
@@ -153,12 +157,15 @@ pub(crate) fn render_episode_card(
     more_btn: AnyElement,
     overflow_menu: Option<AnyElement>,
 ) -> gpui::Stateful<Div> {
-    let ep_num = ep.episode_ref.episode_number;
     let ep_title = pick_title(&ep.titles);
-    let headline = if ep_title == "Untitled" || ep_title.is_empty() {
-        format!("Episode {ep_num}")
-    } else {
-        format!("{ep_num}. {ep_title}")
+    let headline = match (
+        ep.episode_ref.episode_number,
+        ep_title == "Untitled" || ep_title.is_empty(),
+    ) {
+        (Some(ep_num), true) => format!("Episode {ep_num}"),
+        (Some(ep_num), false) => format!("{ep_num}. {ep_title}"),
+        (None, true) => "Special".to_owned(),
+        (None, false) => ep_title,
     };
     let synopsis = pick_synopsis(&ep.synopses).unwrap_or_default();
     let still = episode_still_url(ep, media);

@@ -228,12 +228,11 @@ pub(crate) fn conflict_field_label(field: &str) -> &str {
 /// Format an episode code (`S02E04` for multi-season Shows, `Ep 12` for Anime).
 pub(crate) fn episode_code(ep: &EpisodeMetadata) -> String {
     let r = &ep.episode_ref;
-    if let Some(season) = r.season_number
-        && season > 0
-    {
-        format!("S{:02}E{:02}", season, r.episode_number)
-    } else {
-        format!("Ep {}", r.episode_number)
+    match (r.season_number.filter(|&s| s > 0), r.episode_number) {
+        (Some(season), Some(num)) => format!("S{season:02}E{num:02}"),
+        (Some(season), None) => format!("S{season:02} Special"),
+        (None, Some(num)) => format!("Ep {num}"),
+        (None, None) => "Special".to_owned(),
     }
 }
 
