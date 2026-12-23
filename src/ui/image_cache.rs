@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use http_body_util::{BodyExt as _, Empty};
@@ -37,7 +37,7 @@ pub(crate) enum CachedImage {
 }
 
 struct MemoryCache {
-    entries: HashMap<String, (Arc<RenderImage>, usize)>,
+    entries: HashMap<String, (Arc<RenderImage>, usize, Option<Instant>)>,
     order: VecDeque<String>,
     total_bytes: usize,
     failed: HashSet<String>,
@@ -57,7 +57,13 @@ impl MemoryCache {
         }
     }
 
-    fn insert(&mut self, key: String, img: Arc<RenderImage>, bytes: usize) {
+    fn insert(
+        &mut self,
+        key: String,
+        img: Arc<RenderImage>,
+        bytes: usize,
+        fade_start: Option<Instant>,
+    ) {
         if self.entries.contains_key(&key) {
             return;
         }
@@ -65,12 +71,12 @@ impl MemoryCache {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
-            if let Some((_, old_bytes)) = self.entries.remove(&oldest) {
+            if let Some((_, old_bytes, _)) = self.entries.remove(&oldest) {
                 self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
             }
         }
         self.total_bytes += bytes;
-        self.entries.insert(key.clone(), (img, bytes));
+        self.entries.insert(key.clone(), (img, bytes, fade_start));
         self.order.push_back(key);
     }
 }
@@ -119,26 +125,36 @@ impl ImageCache {
         }
     }
 
-    /// Look up `url` or trigger an async fetch + decode without blocking the GPUI render pass.
-    pub(crate) fn get_or_load(&self, url: &str) -> CachedImage {
+    /// Look up `url` along with its optional fade-in start instant for smooth `180ms` reveal.
+    pub(crate) fn get_or_load_with_fade(&self, url: &str) -> (CachedImage, Option<Instant>) {
         if url.trim().is_empty() {
-            return CachedImage::Failed;
+            return (CachedImage::Failed, None);
         }
         let Ok(mut cache) = self.inner.lock() else {
-            return CachedImage::Failed;
+            return (CachedImage::Failed, None);
         };
-        if let Some((img, _)) = cache.entries.get(url) {
-            return CachedImage::Ready(img.clone());
+        if let Some((img, _, fade_start)) = cache.entries.get(url) {
+            return (CachedImage::Ready(img.clone()), *fade_start);
         }
         if cache.failed.contains(url) {
-            return CachedImage::Failed;
+            return (CachedImage::Failed, None);
         }
         if !cache.in_flight.insert(url.to_owned()) {
-            return CachedImage::Loading;
+            return (CachedImage::Loading, None);
         }
         drop(cache);
         self.spawn_fetch(url.to_owned(), false);
-        CachedImage::Loading
+        (CachedImage::Loading, None)
+    }
+
+    /// True when any cached artwork is currently within its `180ms` opacity fade-in window.
+    pub(crate) fn has_active_fade(&self, now: Instant, duration: Duration) -> bool {
+        let Ok(cache) = self.inner.lock() else {
+            return false;
+        };
+        cache.entries.values().any(|(_, _, started)| {
+            started.is_some_and(|t| now.saturating_duration_since(t) < duration)
+        })
     }
 
     /// Fetch a Trickplay sprite sheet and return a cropped `16:9` tile as `Arc<RenderImage>`.
@@ -157,7 +173,7 @@ impl ImageCache {
         let Ok(mut cache) = self.inner.lock() else {
             return CachedImage::Failed;
         };
-        if let Some((img, _)) = cache.entries.get(&tile_key) {
+        if let Some((img, _, _)) = cache.entries.get(&tile_key) {
             return CachedImage::Ready(img.clone());
         }
         if let Some(sheet) = cache.raw_sheets.get(sheet_url).cloned() {
@@ -167,7 +183,7 @@ impl ImageCache {
                 let cropped = image::imageops::crop_imm(&*sheet, x, y, tile_w, tile_h).to_image();
                 let bytes = (tile_w as usize) * (tile_h as usize) * 4;
                 let render = rgba_to_render_image(cropped);
-                cache.insert(tile_key, render.clone(), bytes);
+                cache.insert(tile_key, render.clone(), bytes, None);
                 return CachedImage::Ready(render);
             }
             return CachedImage::Failed;
@@ -189,7 +205,7 @@ impl ImageCache {
         let bytes = (image.width() as usize) * (image.height() as usize) * 4;
         let render = rgba_to_render_image(image);
         if let Ok(mut cache) = self.inner.lock() {
-            cache.insert(key, render, bytes);
+            cache.insert(key, render, bytes, None);
         }
     }
 
@@ -209,7 +225,7 @@ impl ImageCache {
                             cache.raw_sheets.insert(url.clone(), Arc::new(rgba.clone()));
                         }
                         let render = rgba_to_render_image(rgba);
-                        cache.insert(url, render, bytes);
+                        cache.insert(url, render, bytes, Some(Instant::now()));
                     }
                     Err(()) => {
                         cache.failed.insert(url);
@@ -365,8 +381,8 @@ mod tests {
         let img = RgbaImage::from_pixel(4, 4, image::Rgba([0x38, 0xBD, 0xF8, 0xFF]));
         cache.insert_rgba("https://example.test/poster.png", img);
         assert!(matches!(
-            cache.get_or_load("https://example.test/poster.png"),
-            CachedImage::Ready(_)
+            cache.get_or_load_with_fade("https://example.test/poster.png"),
+            (CachedImage::Ready(_), None)
         ));
     }
 }

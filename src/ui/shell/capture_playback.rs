@@ -20,8 +20,8 @@ use crate::app::ActivePlaybackSession;
 pub(super) fn populate_playback_fixtures(view: &mut RootView) {
     view.selector.canonical_media_id = "m-1".to_owned();
     view.selector.canonical_episode_id = Some("m1-ep-6".to_owned());
-    view.selector.title = "Astral Horizon · Ep 6 — Beyond the Beacon".to_owned();
-    view.selector.backdrop_url = Some("mem://bg-poster-1".to_owned());
+    view.selector.title = "Astral Horizon".to_owned();
+    view.selector.subtitle = "Ep 6 · Beyond the Beacon".to_owned();
     view.selector.resume_seconds = Some(862.0);
     view.selector.options = vec![
         RankedStreamOption {

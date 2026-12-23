@@ -26,6 +26,7 @@ impl AccountWorker {
                 media_id,
                 episode_id,
                 bypass_cache,
+                seq,
             } => {
                 self.refresh().await?;
                 let response = self
@@ -36,6 +37,7 @@ impl AccountWorker {
                     media_id,
                     episode_id,
                     response,
+                    seq,
                 }))
             }
             WorkerRequest::ResolvePlayback {

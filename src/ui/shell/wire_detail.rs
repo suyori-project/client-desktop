@@ -2,23 +2,27 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Instant;
+
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
+use suyori_contracts::suyori::api::v1::StreamSelectionMode;
 use suyori_contracts::suyori::common::v1::MediaDomain;
 
-use super::root_view::{RootView, Route};
+use super::root_view::RootView;
 use crate::ui::components::action_pill::{
-    error_banner, filter_chip, icon_button, primary_pill, secondary_pill, skeleton_box,
+    error_banner, filter_chip, icon_button, primary_pill, primary_split_chevron,
+    primary_split_main, primary_split_pill, secondary_pill,
 };
 use crate::ui::format::pick_synopsis;
-use crate::ui::icons::IconName;
+use crate::ui::icons::{IconName, icon};
 use crate::ui::theme::{RADIUS_LG, RADIUS_MD, THEME, shadow_popover};
 use crate::ui::views::detail::episode_grid::{
-    available_seasons, episode_more_btn, episode_versions_btn, episode_visual_state,
-    render_episode_card, render_episode_section,
+    available_seasons, episode_more_btn, episode_visual_state, render_episode_card,
+    render_episode_section,
 };
 use crate::ui::views::detail::title_details::{
     DetailPopover, detail_primary_cta_label, next_unwatched_episode, relation_card,
-    render_title_details, score_pill_button, status_dropdown_pill,
+    render_detail_skeleton, render_title_details, score_pill_button, status_dropdown_pill,
 };
 use crate::ui::views::library_view::conflict_count_pill;
 use crate::ui::worker::WorkerRequest;
@@ -29,15 +33,18 @@ impl RootView {
         is_ultrawide: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.detail.loading {
+        let now = Instant::now();
+        let has_data = self.detail.data.is_some();
+        if self.detail.load.should_show_skeleton(has_data, now) {
+            return render_detail_skeleton(is_ultrawide).into_any_element();
+        }
+        if !has_data && self.detail.load.is_in_flight() {
+            // Fast load (< 150ms): reserve matching hero band height without flashing skeletons.
+            let hero_h = if is_ultrawide { 500.0 } else { 440.0 };
             return div()
                 .w_full()
-                .p(px(32.0))
-                .flex()
-                .flex_col()
-                .gap(px(20.0))
-                .child(skeleton_box(1280.0, 420.0))
-                .child(skeleton_box(640.0, 120.0))
+                .min_h(px(hero_h))
+                .bg(THEME.canvas_base)
                 .into_any_element();
         }
         let Some(details) = self.detail.data.clone() else {
@@ -48,8 +55,7 @@ impl RootView {
                 .unwrap_or_else(|| "Couldn't load title details.".to_owned());
             let back = secondary_pill("detail-err-back", "Back", Some(IconName::ArrowLeft))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.route = Route::Browse(this.previous_browse);
-                    cx.notify();
+                    this.go_back_to_browse(cx);
                 }))
                 .into_any_element();
             return div()
@@ -66,30 +72,35 @@ impl RootView {
 
         let back_btn = icon_button("detail-back", IconName::ArrowLeft, 36.0, false)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.route = Route::Browse(this.previous_browse);
-                cx.notify();
+                this.go_back_to_browse(cx);
             }))
             .into_any_element();
 
         let play_media = media.clone();
         let play_ep = next_ep.clone();
-        let primary_cta = primary_pill(
-            "detail-primary-play",
-            detail_primary_cta_label(&details),
-            Some(IconName::Play),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.launch_playback_intent(&play_media, play_ep.as_ref(), false, cx);
-        }))
-        .into_any_element();
-
-        let ver_media = media.clone();
-        let ver_ep = next_ep.clone();
-        let versions_cta = secondary_pill("detail-versions", "Versions", Some(IconName::Layers))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.launch_playback_intent(&ver_media, ver_ep.as_ref(), true, cx);
-            }))
-            .into_any_element();
+        let cta_label = detail_primary_cta_label(&details);
+        let primary_cta = if self.current_stream_mode() == StreamSelectionMode::AlwaysChoose {
+            primary_pill("detail-primary-play", cta_label, Some(IconName::Play))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.launch_playback_intent(&play_media, play_ep.as_ref(), false, cx);
+                }))
+                .into_any_element()
+        } else {
+            let ver_media = media.clone();
+            let ver_ep = next_ep.clone();
+            let main_btn =
+                primary_split_main("detail-primary-play", cta_label, Some(IconName::Play))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.launch_playback_intent(&play_media, play_ep.as_ref(), false, cx);
+                    }))
+                    .into_any_element();
+            let chevron_btn = primary_split_chevron("detail-versions-chevron")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.launch_playback_intent(&ver_media, ver_ep.as_ref(), true, cx);
+                }))
+                .into_any_element();
+            primary_split_pill(main_btn, chevron_btn).into_any_element()
+        };
 
         let cur_status = media
             .profile_entry
@@ -140,8 +151,9 @@ impl RootView {
         }))
         .into_any_element();
 
+        // Only show "More" when synopsis genuinely exceeds the 3-line clamp (~265 chars at 660px).
         let show_syn_toggle = pick_synopsis(&media.metadata.synopses)
-            .is_some_and(|s| s.chars().count() > 190 || s.contains('\n'));
+            .is_some_and(|s| s.chars().count() > 265 || s.lines().count() > 3);
         let synopsis_toggle = show_syn_toggle.then(|| {
             div()
                 .id("detail-synopsis-toggle")
@@ -269,13 +281,6 @@ impl RootView {
                     let menu_open =
                         self.detail.open_episode_menu.as_deref() == Some(ep_id.as_str());
 
-                    let ver_btn = episode_versions_btn(i)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.launch_playback_intent(&m_ver, Some(&ep_ver), true, cx);
-                        }))
-                        .into_any_element();
-
                     let more_btn = episode_more_btn(i)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -296,7 +301,7 @@ impl RootView {
                             .absolute()
                             .top(px(44.0))
                             .right(px(12.0))
-                            .w(px(176.0))
+                            .w(px(184.0))
                             .p(px(6.0))
                             .rounded(RADIUS_LG)
                             .bg(THEME.surface_overlay)
@@ -308,14 +313,44 @@ impl RootView {
                             .gap(px(2.0))
                             .child(
                                 div()
+                                    .id(format!("ep-choose-ver-{i}"))
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .rounded(RADIUS_MD)
+                                    .hover(|s| s.bg(THEME.surface_interactive))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .text_size(px(12.0))
+                                    .text_color(THEME.text_primary)
+                                    .child(icon(IconName::Layers, 14.0, THEME.text_secondary))
+                                    .child("Choose version")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.detail.open_episode_menu = None;
+                                        this.launch_playback_intent(
+                                            &m_ver,
+                                            Some(&ep_ver),
+                                            true,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                div()
                                     .id(format!("ep-mark-{i}"))
                                     .px(px(10.0))
                                     .py(px(7.0))
                                     .rounded(RADIUS_MD)
                                     .hover(|s| s.bg(THEME.surface_interactive))
                                     .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
                                     .text_size(px(12.0))
                                     .text_color(THEME.text_primary)
+                                    .child(icon(IconName::Check, 14.0, THEME.text_secondary))
                                     .child(if vis.watched {
                                         "Mark as unwatched"
                                     } else {
@@ -342,7 +377,6 @@ impl RootView {
                         &vis,
                         card_w,
                         &self.image_cache,
-                        ver_btn,
                         more_btn,
                         overflow_menu,
                     )
@@ -385,7 +419,6 @@ impl RootView {
             is_ultrawide,
             back_btn,
             primary_cta,
-            versions_cta,
             status_pill,
             score_pill,
             edit_btn,

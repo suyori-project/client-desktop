@@ -18,9 +18,10 @@ use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::app::ActivePlaybackSession;
 use crate::ui::components::text_input::TextKeyAction;
-use crate::ui::format::{backdrop_url, episode_code, pick_title};
+use crate::ui::format::{episode_code, pick_title};
 use crate::ui::player::cinema_player::{NextEpisodeInfo, map_player_hotkey};
 use crate::ui::player::stream_selector::StreamSelectorState;
+use crate::ui::stability::DeferredLoad;
 use crate::ui::worker::WorkerRequest;
 use crate::video::VideoSource;
 
@@ -66,26 +67,31 @@ impl RootView {
             .copied()
             .filter(|&s| s > 10.0);
         if always_choose {
+            let now = Instant::now();
+            let mut load = DeferredLoad::default();
+            let seq = load.begin(now);
             self.selector = StreamSelectorState {
                 open: true,
+                opened_at: Some(now),
                 canonical_media_id: media_id.clone(),
                 canonical_episode_id: ep_id.clone(),
                 title,
                 subtitle,
-                backdrop_url: backdrop_url(media),
                 resume_seconds,
                 active_option_id: self
                     .player_state
                     .session
                     .as_ref()
                     .map(|s| s.resolved.selected_option_id.clone()),
-                loading: true,
+                load,
                 ..StreamSelectorState::default()
             };
+            self.schedule_skeleton_reveal(cx);
             self.send(WorkerRequest::ListPlaybackOptions {
                 media_id,
                 episode_id: ep_id,
                 bypass_cache: false,
+                seq,
             });
         } else {
             self.send(WorkerRequest::ResolvePlayback {
@@ -96,6 +102,30 @@ impl RootView {
                 start_seconds: None,
             });
         }
+        cx.notify();
+    }
+
+    pub(crate) fn advance_to_next_episode(
+        &mut self,
+        next: NextEpisodeInfo,
+        cx: &mut Context<Self>,
+    ) {
+        let subtitle = if next.title == "Untitled" || next.title.trim().is_empty() {
+            next.code_label.clone()
+        } else {
+            format!("{} · {}", next.code_label, next.title)
+        };
+        self.player_state.episode_subtitle = subtitle;
+        self.player_state.up_next_dismissed = false;
+        self.player_state.next_episode =
+            self.compute_next_episode(Some(next.canonical_episode_id.as_str()));
+        self.send(WorkerRequest::ResolvePlayback {
+            media_id: next.canonical_media_id,
+            episode_id: Some(next.canonical_episode_id),
+            preferred_option_id: None,
+            acquire_uncached: false,
+            start_seconds: None,
+        });
         cx.notify();
     }
 
@@ -299,10 +329,14 @@ impl RootView {
                     TextKeyAction::Submit => {
                         let q = self.search_field.value.trim().to_owned();
                         if !q.is_empty() {
-                            self.search_loading = true;
+                            let seq = self.search_load.begin(Instant::now());
+                            if self.search_results.is_empty() {
+                                self.schedule_skeleton_reveal(cx);
+                            }
                             self.send(WorkerRequest::Search {
                                 query: q,
                                 domain: self.discover_filters.domain,
+                                seq,
                             });
                         }
                         cx.notify();
@@ -372,7 +406,8 @@ impl RootView {
             } else if self.detail.open_episode_menu.is_some() {
                 self.detail.open_episode_menu = None;
             } else if matches!(self.route, Route::TitleDetails(_)) {
-                self.route = Route::Browse(self.previous_browse);
+                self.go_back_to_browse(cx);
+                return;
             }
             cx.notify();
         }

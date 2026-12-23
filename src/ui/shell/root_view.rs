@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Render, ScrollHandle, Window, div, prelude::*, px};
 use suyori_client_core::playback::stream_selection_mode;
 use suyori_contracts::suyori::api::v1::{
     CanonicalMedia, Profile, RenderedShelf, StreamSelectionMode, TrackerProvider,
@@ -26,6 +26,11 @@ use crate::ui::config::DesktopConfig;
 use crate::ui::image_cache::ImageCache;
 use crate::ui::player::cinema_player::CinemaPlayerState;
 use crate::ui::player::stream_selector::StreamSelectorState;
+use crate::ui::stability::{
+    ARTWORK_FADE_DURATION, DeferredLoad, HERO_CROSSFADE_DURATION, MODAL_FADE_DURATION,
+    ProfileCacheStore, SKELETON_SUPPRESS_DELAY, ScrollRouteKey, prefers_reduced_motion,
+    transition_opacity,
+};
 use crate::ui::theme::{FONT_SANS, THEME, TOAST_DURATION_MS};
 use crate::ui::views::calendar_view::CalendarState;
 use crate::ui::views::detail::title_details::TitleDetailState;
@@ -75,15 +80,19 @@ pub(crate) struct RootView {
     pub(super) settings_tab: SettingsTab,
     pub(super) new_profile_field: TextFieldState,
     pub(super) pending_queue_count: usize,
-    // Browse & Shelves
+    // Browse & Shelves + Per-profile cache & scroll restoration
+    pub(super) profile_caches: ProfileCacheStore,
+    pub(super) scroll_handles: HashMap<ScrollRouteKey, ScrollHandle>,
     pub(super) shelves_by_placement: HashMap<&'static str, Vec<RenderedShelf>>,
-    pub(super) shelves_loading: bool,
+    pub(super) shelves_load: DeferredLoad,
     pub(super) shelves_error: Option<String>,
     pub(super) hero_index: usize,
+    pub(super) hero_prev_backdrop: Option<String>,
+    pub(super) hero_transition_started: Option<Instant>,
     // Discover & Search
     pub(super) search_field: TextFieldState,
     pub(super) search_results: Vec<CanonicalMedia>,
-    pub(super) search_loading: bool,
+    pub(super) search_load: DeferredLoad,
     pub(super) search_error: Option<String>,
     pub(super) discover_filters: DiscoverFilters,
     // Calendar & Library
@@ -194,13 +203,17 @@ impl RootView {
             settings_tab: SettingsTab::Playback,
             new_profile_field: TextFieldState::new("", "New profile name"),
             pending_queue_count: 0,
+            profile_caches: ProfileCacheStore::default(),
+            scroll_handles: HashMap::new(),
             shelves_by_placement: HashMap::new(),
-            shelves_loading: false,
+            shelves_load: DeferredLoad::default(),
             shelves_error: None,
             hero_index: 0,
+            hero_prev_backdrop: None,
+            hero_transition_started: None,
             search_field: TextFieldState::new("", "Search anime, shows, and movies…"),
             search_results: Vec::new(),
-            search_loading: false,
+            search_load: DeferredLoad::default(),
             search_error: None,
             discover_filters: DiscoverFilters::default(),
             calendar: CalendarState::default(),
@@ -271,43 +284,222 @@ impl RootView {
             .unwrap_or(StreamSelectionMode::AutoBest)
     }
 
+    /// Schedule one delayed re-render at `150ms` so slow cold loads reveal exact-geometry
+    /// skeletons while fast (`< 150ms`) responses never flash placeholders.
+    pub(crate) fn schedule_skeleton_reveal(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(SKELETON_SUPPRESS_DELAY)
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    pub(crate) fn current_scroll_key(&self) -> Option<ScrollRouteKey> {
+        match &self.route {
+            Route::Browse(dest) => Some(ScrollRouteKey::Browse(*dest)),
+            Route::TitleDetails(id) => Some(ScrollRouteKey::TitleDetails(id.clone())),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn scroll_handle_for(&mut self, key: &ScrollRouteKey) -> ScrollHandle {
+        self.scroll_handles.entry(key.clone()).or_default().clone()
+    }
+
+    pub(crate) fn save_current_scroll(&mut self) {
+        let Some(key) = self.current_scroll_key() else {
+            return;
+        };
+        if let Some(handle) = self.scroll_handles.get(&key) {
+            let offset = handle.offset();
+            if let Some(pid) = self.active_profile_id.clone() {
+                self.profile_caches
+                    .for_profile_mut(&pid)
+                    .save_scroll(key, offset);
+            }
+        }
+    }
+
+    pub(crate) fn restore_scroll_for(&mut self, key: &ScrollRouteKey) {
+        let saved = self
+            .active_profile_id
+            .as_deref()
+            .and_then(|pid| self.profile_caches.for_profile(pid))
+            .and_then(|cache| cache.saved_scroll(key));
+        let handle = self.scroll_handle_for(key);
+        if let Some(offset) = saved {
+            handle.set_offset(offset);
+        }
+    }
+
+    /// Switch active profile using isolated per-profile cache and stale-while-revalidate refresh.
+    pub(crate) fn switch_active_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
+        self.save_current_scroll();
+        self.active_profile_id = Some(profile_id.clone());
+        self.avatar_popover_open = false;
+        self.shelves_error = None;
+        self.detail.open_popover = None;
+        self.detail.open_episode_menu = None;
+        self.detail.load.cancel();
+        self.library.load.cancel();
+        self.calendar.load.cancel();
+
+        if let Some(cached) = self.profile_caches.for_profile(&profile_id) {
+            self.shelves_by_placement = cached.shelves.clone();
+            self.library.items = cached.library_items.clone().unwrap_or_default();
+            self.library.conflicts = cached.conflicts.clone().unwrap_or_default();
+            let cal_key = (
+                self.calendar.week_offset,
+                self.calendar.domain,
+                self.calendar.mode,
+            );
+            self.calendar.entries = cached.calendar.get(&cal_key).cloned().unwrap_or_default();
+        } else {
+            self.shelves_by_placement.clear();
+            self.library.items.clear();
+            self.library.conflicts.clear();
+            self.calendar.entries.clear();
+        }
+        self.hero_index = 0;
+        self.hero_prev_backdrop = None;
+        self.hero_transition_started = None;
+
+        let seq = self.shelves_load.begin(Instant::now());
+        if !self.shelves_by_placement.contains_key("home") {
+            self.schedule_skeleton_reveal(cx);
+        }
+        self.send(WorkerRequest::SelectProfile { profile_id, seq });
+        cx.notify();
+    }
+
+    /// Return from Title Details to the previous Browse tab instantaneously (< 50ms)
+    /// from in-memory cache while restoring the exact scroll offset.
+    pub(crate) fn go_back_to_browse(&mut self, cx: &mut Context<Self>) {
+        self.save_current_scroll();
+        self.blur_all_fields();
+        self.detail.open_popover = None;
+        self.detail.open_episode_menu = None;
+        let dest = self.previous_browse;
+        self.route = Route::Browse(dest);
+        self.restore_scroll_for(&ScrollRouteKey::Browse(dest));
+        cx.notify();
+    }
+
     pub(crate) fn navigate_to(&mut self, dest: NavDestination, cx: &mut Context<Self>) {
+        self.save_current_scroll();
         self.blur_all_fields();
         self.previous_browse = dest;
         self.route = Route::Browse(dest);
         self.avatar_popover_open = false;
         self.detail.open_popover = None;
         self.detail.open_episode_menu = None;
+        self.restore_scroll_for(&ScrollRouteKey::Browse(dest));
+
         if let Some(placement) = dest.placement() {
             self.hero_index = 0;
+            self.hero_prev_backdrop = None;
+            self.hero_transition_started = None;
             if !self.shelves_by_placement.contains_key(placement) {
-                self.shelves_loading = true;
+                let seq = self.shelves_load.begin(Instant::now());
                 self.shelves_error = None;
-                self.send(WorkerRequest::LoadPlacement(placement));
+                self.schedule_skeleton_reveal(cx);
+                self.send(WorkerRequest::LoadPlacement { placement, seq });
             }
         } else if dest == NavDestination::Calendar {
-            self.load_calendar();
+            self.load_calendar(cx);
         } else if dest == NavDestination::Library {
-            self.load_library();
+            self.load_library(cx);
         }
         cx.notify();
     }
 
     pub(crate) fn open_title_details(&mut self, media_id: String, cx: &mut Context<Self>) {
         // Locked surface contract: card clicks ONLY open Title Details, NEVER ResolvePlayback.
+        self.save_current_scroll();
         self.blur_all_fields();
         self.route = Route::TitleDetails(media_id.clone());
-        self.detail = TitleDetailState {
-            loading: true,
-            ..TitleDetailState::default()
-        };
-        self.send(WorkerRequest::GetMedia(media_id));
+
+        let cached = self
+            .active_profile_id
+            .as_deref()
+            .and_then(|pid| self.profile_caches.for_profile(pid))
+            .and_then(|cache| cache.get_detail(&media_id))
+            .cloned();
+
+        let seq = self.detail.load.begin(Instant::now());
+        self.detail.active_media_id = Some(media_id.clone());
+        self.detail.error = None;
+        self.detail.synopsis_expanded = false;
+        self.detail.selected_season = None;
+        self.detail.open_popover = None;
+        self.detail.open_episode_menu = None;
+
+        if let Some(details) = cached {
+            if let Some(entry) = details.media.profile_entry.as_option() {
+                self.detail.draft_score = entry.score_normalized.unwrap_or(80);
+                self.detail.draft_progress = entry.progress_count;
+                self.detail.draft_rewatch = entry.rewatch_count;
+                self.notes_field.value = entry.notes.clone();
+            } else {
+                self.notes_field.value.clear();
+            }
+            self.detail.data = Some(details);
+            self.restore_scroll_for(&ScrollRouteKey::TitleDetails(media_id.clone()));
+        } else {
+            self.detail.data = None;
+            let key = ScrollRouteKey::TitleDetails(media_id.clone());
+            self.scroll_handle_for(&key)
+                .set_offset(gpui::Point::new(px(0.0), px(0.0)));
+            self.schedule_skeleton_reveal(cx);
+        }
+        self.send(WorkerRequest::GetMedia { media_id, seq });
         cx.notify();
+    }
+
+    /// Record a hero spotlight index change with smooth `200ms` fixed-height crossfade.
+    pub(crate) fn set_hero_index(&mut self, next_index: usize, prev_backdrop: Option<String>) {
+        if self.hero_index == next_index {
+            return;
+        }
+        self.hero_prev_backdrop = prev_backdrop;
+        self.hero_transition_started = Some(Instant::now());
+        self.hero_index = next_index;
+    }
+
+    fn has_active_transitions(&self, now: Instant) -> bool {
+        let reduced = prefers_reduced_motion();
+        if reduced {
+            return false;
+        }
+        let (_, hero_anim) = transition_opacity(
+            self.hero_transition_started,
+            HERO_CROSSFADE_DURATION,
+            now,
+            false,
+        );
+        let (_, modal_anim) = if self.selector.open {
+            transition_opacity(self.selector.opened_at, MODAL_FADE_DURATION, now, false)
+        } else {
+            (1.0, false)
+        };
+        hero_anim || modal_anim || self.image_cache.has_active_fade(now, ARTWORK_FADE_DURATION)
     }
 }
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        if self.has_active_transitions(now) {
+            let weak = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                if let Some(ent) = weak.upgrade() {
+                    ent.update(cx, |_, cx| cx.notify());
+                }
+            });
+        }
+
         let win_w = f32::from(window.bounds().size.width);
         let is_ultrawide = win_w >= 1920.0;
 
@@ -315,6 +507,10 @@ impl Render for RootView {
             Route::Auth => self.render_auth_screen(cx),
             Route::Player => self.render_player_screen(window, cx),
             _ => {
+                let scroll_handle = self
+                    .current_scroll_key()
+                    .map(|key| self.scroll_handle_for(&key))
+                    .unwrap_or_default();
                 let main_area = match &self.route {
                     Route::Browse(NavDestination::Discover) => {
                         self.render_discover_screen(is_ultrawide, cx)
@@ -338,6 +534,7 @@ impl Render for RootView {
                     .child(
                         div()
                             .id("main-scroll-pane")
+                            .track_scroll(&scroll_handle)
                             .flex_1()
                             .min_w(px(0.0))
                             .h_full()

@@ -27,21 +27,38 @@ pub(crate) enum WorkerRequest {
         plugin_id: String,
         device_code: String,
     },
-    SelectProfile(String),
-    LoadPlacement(&'static str),
+    SelectProfile {
+        profile_id: String,
+        seq: u64,
+    },
+    LoadPlacement {
+        placement: &'static str,
+        seq: u64,
+    },
     Search {
         query: String,
         domain: Option<MediaDomain>,
+        seq: u64,
     },
-    GetMedia(String),
+    GetMedia {
+        media_id: String,
+        seq: u64,
+    },
     GetAiringSchedule {
         start: OffsetDateTime,
         end: OffsetDateTime,
         domain: Option<MediaDomain>,
+        cache_key: (
+            i64,
+            Option<MediaDomain>,
+            crate::ui::views::calendar_view::CalendarMode,
+        ),
+        seq: u64,
     },
     ListLibrary {
         domain: Option<MediaDomain>,
         statuses: Vec<WatchStatus>,
+        seq: u64,
     },
     EditLibrary(LibraryEditInput),
     DeleteLibrary(String),
@@ -60,6 +77,7 @@ pub(crate) enum WorkerRequest {
         media_id: String,
         episode_id: Option<String>,
         bypass_cache: bool,
+        seq: u64,
     },
     ResolvePlayback {
         media_id: String,
@@ -120,21 +138,48 @@ pub(crate) enum WorkerReply {
         active_profile_id: Option<String>,
     },
     Shelves {
+        profile_id: String,
         placement: &'static str,
         shelves: Vec<RenderedShelf>,
+        seq: u64,
     },
-    SearchResults(SearchMediaResponse),
-    MediaDetails(Box<GetMediaResponse>),
-    AiringSchedule(GetAiringScheduleResponse),
-    LibraryEntries(ListLibraryEntriesResponse),
+    SearchResults {
+        resp: SearchMediaResponse,
+        seq: u64,
+    },
+    MediaDetails {
+        profile_id: String,
+        media_id: String,
+        details: Box<GetMediaResponse>,
+        seq: u64,
+    },
+    AiringSchedule {
+        profile_id: String,
+        cache_key: (
+            i64,
+            Option<MediaDomain>,
+            crate::ui::views::calendar_view::CalendarMode,
+        ),
+        resp: GetAiringScheduleResponse,
+        seq: u64,
+    },
+    LibraryEntries {
+        profile_id: String,
+        resp: ListLibraryEntriesResponse,
+        seq: u64,
+    },
     LibraryUpdated(Box<LibraryEntry>),
     LibraryDeleted(String),
-    Conflicts(Vec<SyncConflict>),
+    Conflicts {
+        profile_id: String,
+        conflicts: Vec<SyncConflict>,
+    },
     SyncCompleted(TriggerLibrarySyncResponse),
     PlaybackOptions {
         media_id: String,
         episode_id: Option<String>,
         response: ListPlaybackOptionsResponse,
+        seq: u64,
     },
     PlaybackResolved {
         resolution: PlaybackResolution,
@@ -153,7 +198,21 @@ pub(crate) enum WorkerReply {
     Error {
         context: &'static str,
         message: String,
+        seq: u64,
     },
+}
+
+pub(crate) fn request_seq(req: &WorkerRequest) -> u64 {
+    match req {
+        WorkerRequest::SelectProfile { seq, .. }
+        | WorkerRequest::LoadPlacement { seq, .. }
+        | WorkerRequest::Search { seq, .. }
+        | WorkerRequest::GetMedia { seq, .. }
+        | WorkerRequest::GetAiringSchedule { seq, .. }
+        | WorkerRequest::ListLibrary { seq, .. }
+        | WorkerRequest::ListPlaybackOptions { seq, .. } => *seq,
+        _ => 0,
+    }
 }
 
 pub(crate) fn request_context(req: &WorkerRequest) -> &'static str {
@@ -161,9 +220,9 @@ pub(crate) fn request_context(req: &WorkerRequest) -> &'static str {
         WorkerRequest::Login(_)
         | WorkerRequest::BeginDeviceLogin(_)
         | WorkerRequest::PollDeviceLogin { .. } => "auth",
-        WorkerRequest::LoadPlacement(_) => "shelves",
+        WorkerRequest::SelectProfile { .. } | WorkerRequest::LoadPlacement { .. } => "shelves",
         WorkerRequest::Search { .. } => "search",
-        WorkerRequest::GetMedia(_) => "details",
+        WorkerRequest::GetMedia { .. } => "details",
         WorkerRequest::GetAiringSchedule { .. } => "calendar",
         WorkerRequest::ListLibrary { .. } => "library",
         WorkerRequest::ListPlaybackOptions { .. } => "options",

@@ -160,11 +160,8 @@ impl RootView {
                         .items_center()
                         .gap(px(10.0))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.active_profile_id = Some(pid.clone());
                             this.route = Route::Browse(NavDestination::Home);
-                            this.shelves_loading = true;
-                            this.send(WorkerRequest::SelectProfile(pid.clone()));
-                            cx.notify();
+                            this.switch_active_profile(pid.clone(), cx);
                         }))
                         .child(
                             div()
@@ -312,11 +309,7 @@ impl RootView {
                         .text_color(THEME.text_primary)
                         .child(prof.name.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.active_profile_id = Some(pid.clone());
-                            this.avatar_popover_open = false;
-                            this.shelves_by_placement.clear();
-                            this.send(WorkerRequest::SelectProfile(pid.clone()));
-                            cx.notify();
+                            this.switch_active_profile(pid.clone(), cx);
                         })),
                 );
             }
@@ -365,7 +358,12 @@ impl RootView {
         self.profiles.clear();
         self.available_trackers.clear();
         self.active_profile_id = None;
+        self.profile_caches.clear();
+        self.scroll_handles.clear();
         self.shelves_by_placement.clear();
+        self.shelves_load.cancel();
+        self.search_load.cancel();
+        self.detail.load.cancel();
         self.library = LibraryState::default();
         self.blur_all_fields();
         self.settings_open = false;

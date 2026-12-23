@@ -12,7 +12,6 @@ use crate::ui::player::hud_controls::{
 use crate::ui::player::popovers::PlayerPopover;
 use crate::ui::player::timeline::render_player_timeline;
 use crate::ui::theme::{RADIUS_FULL, THEME};
-use crate::ui::worker::WorkerRequest;
 use crate::video::MpvState;
 
 impl RootView {
@@ -156,14 +155,7 @@ impl RootView {
             hud_icon_btn("player-next-ep", IconName::SkipForward, 19.0, false)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.send(WorkerRequest::ResolvePlayback {
-                        media_id: next.canonical_media_id.clone(),
-                        episode_id: Some(next.canonical_episode_id.clone()),
-                        preferred_option_id: None,
-                        acquire_uncached: false,
-                        start_seconds: None,
-                    });
-                    cx.notify();
+                    this.advance_to_next_episode(next.clone(), cx);
                 }))
                 .into_any_element()
         });

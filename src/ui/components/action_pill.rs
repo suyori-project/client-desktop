@@ -3,15 +3,18 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Instant;
+
 use gpui::{
     AnyElement, Div, FontWeight, MouseButton, ObjectFit, SharedString, Stateful, div, img,
-    prelude::*, px,
+    prelude::*, px, rgba,
 };
 use suyori_contracts::suyori::common::v1::MediaDomain;
 
 use crate::ui::format::domain_icon;
 use crate::ui::icons::{IconName, icon};
 use crate::ui::image_cache::{CachedImage, ImageCache};
+use crate::ui::stability::{ARTWORK_FADE_DURATION, prefers_reduced_motion, transition_opacity};
 use crate::ui::theme::{
     BadgePalette, RADIUS_FULL, RADIUS_LG, RADIUS_MD, RADIUS_XL, THEME, shadow_modal,
     shadow_popover, tabular_nums,
@@ -42,6 +45,60 @@ pub(crate) fn primary_pill(
         btn = btn.child(icon(ic, 18.0, THEME.action_primary_fg));
     }
     btn.child(label.into())
+}
+
+/// Primary split-pill container (`AUTO_PLAY` mode: 1-click Play + compact version chevron).
+pub(crate) fn primary_split_pill(main_btn: AnyElement, chevron_btn: AnyElement) -> Div {
+    div()
+        .h(px(44.0))
+        .rounded(RADIUS_FULL)
+        .bg(THEME.action_primary_bg)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .child(main_btn)
+        .child(div().w(px(1.0)).h(px(22.0)).bg(rgba(0x0909_0B29)))
+        .child(chevron_btn)
+}
+
+/// Left primary action segment inside [`primary_split_pill`].
+pub(crate) fn primary_split_main(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    leading_icon: Option<IconName>,
+) -> Stateful<Div> {
+    let mut btn = div()
+        .id(id.into())
+        .h_full()
+        .pl(px(22.0))
+        .pr(px(16.0))
+        .hover(|s| s.bg(THEME.action_primary_bg_hover))
+        .text_color(THEME.action_primary_fg)
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .cursor_pointer();
+    if let Some(ic) = leading_icon {
+        btn = btn.child(icon(ic, 18.0, THEME.action_primary_fg));
+    }
+    btn.child(label.into())
+}
+
+/// Compact right split-chevron button (`38px`) inside [`primary_split_pill`].
+pub(crate) fn primary_split_chevron(id: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .w(px(38.0))
+        .h_full()
+        .hover(|s| s.bg(THEME.action_primary_bg_hover))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .child(icon(IconName::ChevronDown, 16.0, THEME.action_primary_fg))
 }
 
 /// Subtle translucent secondary pill (`#FFFFFF1A` bg / `#F4F4F6` fg, `height: 44px`).
@@ -187,7 +244,8 @@ pub(crate) fn artwork_fallback(domain: Option<MediaDomain>) -> Div {
         .child(icon(domain_icon(domain), 26.0, THEME.text_tertiary))
 }
 
-/// Render a cached borderless image with cover fit, skeleton while loading, and shared fallback.
+/// Render a cached borderless image with cover fit, smooth `180ms` fade-in (respecting
+/// reduced-motion), reserved fallback box while loading, and shared neutral fallback.
 pub(crate) fn artwork_image(
     cache: &ImageCache,
     url: Option<&str>,
@@ -196,14 +254,29 @@ pub(crate) fn artwork_image(
     let Some(url) = url.filter(|u| !u.trim().is_empty()) else {
         return artwork_fallback(domain).into_any_element();
     };
-    match cache.get_or_load(url) {
-        CachedImage::Ready(render_img) => img(render_img)
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
+    let (state, fade_start) = cache.get_or_load_with_fade(url);
+    match state {
+        CachedImage::Ready(render_img) => {
+            let (alpha, _) = transition_opacity(
+                fade_start,
+                ARTWORK_FADE_DURATION,
+                Instant::now(),
+                prefers_reduced_motion(),
+            );
+            let el = img(render_img).size_full().object_fit(ObjectFit::Cover);
+            if alpha < 0.999 {
+                div()
+                    .size_full()
+                    .bg(THEME.artwork_fallback)
+                    .child(el.opacity(alpha))
+                    .into_any_element()
+            } else {
+                el.into_any_element()
+            }
+        }
         CachedImage::Loading => div()
             .size_full()
-            .bg(THEME.surface_elevated)
+            .bg(THEME.artwork_fallback)
             .into_any_element(),
         CachedImage::Failed => artwork_fallback(domain).into_any_element(),
     }
@@ -249,7 +322,7 @@ pub(crate) fn toast_banner(message: &str, is_error: bool) -> Div {
         .child(message.to_owned())
 }
 
-/// Centered translucent floating modal shell (`elevation.scrims.modalBackdrop` + `surface.frosted`).
+/// Centered translucent floating modal shell (`surface_elevated`).
 pub(crate) fn modal_shell(width_px: f32, content: AnyElement) -> Stateful<Div> {
     div()
         .id("modal-shell-card")
@@ -261,6 +334,30 @@ pub(crate) fn modal_shell(width_px: f32, content: AnyElement) -> Stateful<Div> {
         .border_color(THEME.border_subtle)
         .shadow(shadow_modal())
         .overflow_hidden()
+        .flex()
+        .flex_col()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(content)
+}
+
+/// Dark frosted floating sheet shell (single translucent layer, zero opaque backing seam).
+pub(crate) fn frosted_modal_shell(
+    width_px: f32,
+    opacity: f32,
+    content: AnyElement,
+) -> Stateful<Div> {
+    div()
+        .id("frosted-modal-shell")
+        .w(px(width_px))
+        .max_w(px(width_px))
+        .rounded(RADIUS_XL)
+        .bg(THEME.surface_frosted_modal)
+        .border_1()
+        .border_color(THEME.border_default)
+        .shadow(shadow_modal())
+        .overflow_hidden()
+        .opacity(opacity.clamp(0.0, 1.0))
         .flex()
         .flex_col()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

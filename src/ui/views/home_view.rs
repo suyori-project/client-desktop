@@ -75,15 +75,18 @@ pub(crate) fn render_shelf_section(
         )
 }
 
-/// Render matching loading skeletons for Home (hero + 4 stills + 7 posters) with zero layout shift.
+/// Render exact-geometry loading skeletons for Home (hero + 4 stills + 7 posters) with zero shift.
 pub(crate) fn render_home_skeleton(is_ultrawide: bool) -> Div {
     let pad_x = if is_ultrawide { 48.0 } else { 32.0 };
     let hero_h = if is_ultrawide { 600.0 } else { 540.0 };
-    let still_w = if is_ultrawide { 344.0 } else { 312.0 };
-    let poster_w = if is_ultrawide { 200.0 } else { 184.0 };
+    let still_w: f32 = if is_ultrawide { 344.0 } else { 312.0 };
+    let still_h = (still_w * 9.0 / 16.0).round();
+    let poster_w: f32 = if is_ultrawide { 200.0 } else { 184.0 };
+    let poster_h = (poster_w * 1.5).round();
 
     div()
         .w_full()
+        .pb(px(48.0))
         .flex()
         .flex_col()
         .child(div().w_full().h(px(hero_h)).bg(THEME.surface_elevated))
@@ -92,16 +95,40 @@ pub(crate) fn render_home_skeleton(is_ultrawide: bool) -> Div {
                 .px(px(pad_x))
                 .pt(px(24.0))
                 .flex()
-                .gap(px(16.0))
-                .children((0..4).map(|_| skeleton_box(still_w, (still_w * 9.0 / 16.0).round()))),
+                .flex_col()
+                .gap(px(12.0))
+                .child(skeleton_box(180.0, 22.0))
+                .child(div().flex().gap(px(16.0)).children((0..4).map(|_| {
+                    div()
+                        .w(px(still_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(skeleton_box(still_w, still_h))
+                        .child(skeleton_box(still_w * 0.65, 16.0))
+                        .child(skeleton_box(still_w * 0.4, 14.0))
+                }))),
         )
         .child(
             div()
                 .px(px(pad_x))
                 .pt(px(28.0))
                 .flex()
-                .gap(px(16.0))
-                .children((0..7).map(|_| skeleton_box(poster_w, (poster_w * 1.5).round()))),
+                .flex_col()
+                .gap(px(12.0))
+                .child(skeleton_box(160.0, 22.0))
+                .child(div().flex().gap(px(16.0)).children((0..7).map(|_| {
+                    div()
+                        .w(px(poster_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(skeleton_box(poster_w, poster_h))
+                        .child(skeleton_box(poster_w * 0.78, 16.0))
+                        .child(skeleton_box(poster_w * 0.52, 14.0))
+                }))),
         )
 }
 

@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::time::Instant;
+
 use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, gpu_canvas, prelude::*, px};
 use suyori_contracts::suyori::api::v1::PlaybackFailureReason;
 
@@ -14,6 +16,7 @@ use crate::ui::player::cinema_player::{
 use crate::ui::player::hud_controls::{render_skip_segment_pill, render_up_next_card};
 use crate::ui::player::popovers::{render_stats_for_nerds, stats_close_btn};
 use crate::ui::player::stream_selector::StreamSelectorState;
+use crate::ui::stability::DeferredLoad;
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
@@ -96,25 +99,31 @@ impl RootView {
             return;
         };
         let pos = self.video_player.borrow().state.position;
+        let now = Instant::now();
+        let mut load = DeferredLoad::default();
+        let needs_fetch = sess.resolved.alternative_options.is_empty();
+        let seq = if needs_fetch { load.begin(now) } else { 0 };
         self.selector = StreamSelectorState {
             open: true,
+            opened_at: Some(now),
             canonical_media_id: sess.canonical_media_id.clone(),
             canonical_episode_id: sess.canonical_episode_id.clone(),
             title: self.player_state.series_title.clone(),
             subtitle: self.player_state.episode_subtitle.clone(),
-            backdrop_url: None,
             resume_seconds: pos.filter(|&p| p > 10.0),
             start_from_beginning: false,
             active_option_id: Some(sess.resolved.selected_option_id.clone()),
             options: sess.resolved.alternative_options.clone(),
-            loading: sess.resolved.alternative_options.is_empty(),
+            load,
             ..StreamSelectorState::default()
         };
-        if self.selector.options.is_empty() {
+        if needs_fetch {
+            self.schedule_skeleton_reveal(cx);
             self.send(WorkerRequest::ListPlaybackOptions {
                 media_id: sess.canonical_media_id,
                 episode_id: sess.canonical_episode_id,
                 bypass_cache: false,
+                seq,
             });
         }
         cx.notify();
@@ -228,14 +237,7 @@ impl RootView {
                 .w_full()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.send(WorkerRequest::ResolvePlayback {
-                        media_id: next_play.canonical_media_id.clone(),
-                        episode_id: Some(next_play.canonical_episode_id.clone()),
-                        preferred_option_id: None,
-                        acquire_uncached: false,
-                        start_seconds: None,
-                    });
-                    cx.notify();
+                    this.advance_to_next_episode(next_play.clone(), cx);
                 }))
                 .into_any_element();
             let dismiss = icon_button("upnext-dismiss", IconName::X, 26.0, false)

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use suyori_contracts::suyori::common::v1::MediaDomain;
@@ -20,14 +21,33 @@ use crate::ui::views::calendar_view::{
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
-    pub(crate) fn load_calendar(&mut self) {
+    pub(crate) fn load_calendar(&mut self, cx: &mut Context<Self>) {
         let (_, _, start, end) = self.calendar.window_bounds();
-        self.calendar.loading = true;
+        let cache_key = (
+            self.calendar.week_offset,
+            self.calendar.domain,
+            self.calendar.mode,
+        );
+        if let Some(pid) = self.active_profile_id.as_deref()
+            && let Some(cached) = self
+                .profile_caches
+                .for_profile(pid)
+                .and_then(|c| c.calendar.get(&cache_key))
+                .cloned()
+        {
+            self.calendar.entries = cached;
+        }
+        let seq = self.calendar.load.begin(Instant::now());
         self.calendar.error = None;
+        if self.calendar.entries.is_empty() {
+            self.schedule_skeleton_reveal(cx);
+        }
         self.send(WorkerRequest::GetAiringSchedule {
             start,
             end,
             domain: self.calendar.domain,
+            cache_key,
+            seq,
         });
     }
 
@@ -60,7 +80,7 @@ impl RootView {
             filter_chip("cal-today", "Today", false)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.calendar.week_offset = 0;
-                    this.load_calendar();
+                    this.load_calendar(cx);
                     cx.notify();
                 }))
                 .into_any_element()
@@ -74,7 +94,7 @@ impl RootView {
                 icon_button("cal-prev", IconName::ChevronLeft, 32.0, false).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.calendar.week_offset -= step_weeks;
-                        this.load_calendar();
+                        this.load_calendar(cx);
                         cx.notify();
                     },
                 )),
@@ -84,7 +104,7 @@ impl RootView {
                 icon_button("cal-next", IconName::ChevronRight, 32.0, false).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.calendar.week_offset += step_weeks;
-                        this.load_calendar();
+                        this.load_calendar(cx);
                         cx.notify();
                     },
                 )),
@@ -99,7 +119,7 @@ impl RootView {
                 filter_chip("cal-dom-all", "All", self.calendar.domain.is_none()).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.calendar.domain = None;
-                        this.load_calendar();
+                        this.load_calendar(cx);
                         cx.notify();
                     }),
                 ),
@@ -112,7 +132,7 @@ impl RootView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.calendar.domain = Some(MediaDomain::Anime);
-                    this.load_calendar();
+                    this.load_calendar(cx);
                     cx.notify();
                 })),
             )
@@ -124,7 +144,7 @@ impl RootView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.calendar.domain = Some(MediaDomain::Show);
-                    this.load_calendar();
+                    this.load_calendar(cx);
                     cx.notify();
                 })),
             )
@@ -152,7 +172,7 @@ impl RootView {
                     } else {
                         CalendarMode::Week
                     };
-                    this.load_calendar();
+                    this.load_calendar(cx);
                     cx.notify();
                 })),
             )
@@ -251,7 +271,7 @@ impl RootView {
         let err_el = self.calendar.error.clone().map(|msg| {
             let retry = secondary_pill("cal-retry", "Retry", None)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.load_calendar();
+                    this.load_calendar(cx);
                     cx.notify();
                 }))
                 .into_any_element();

@@ -36,6 +36,7 @@ pub(crate) enum IconName {
     Users,
     Info,
     ArrowLeft,
+    ChevronDown,
     ChevronLeft,
     ChevronRight,
     Check,
@@ -83,6 +84,7 @@ impl IconName {
             Self::Users => "icons/users.svg",
             Self::Info => "icons/info.svg",
             Self::ArrowLeft => "icons/arrow-left.svg",
+            Self::ChevronDown => "icons/chevron-down.svg",
             Self::ChevronLeft => "icons/chevron-left.svg",
             Self::ChevronRight => "icons/chevron-right.svg",
             Self::Check => "icons/check.svg",
@@ -208,6 +210,9 @@ fn icon_svg_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/arrow-left.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>"##
         }
+        "icons/chevron-down.svg" => {
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##
+        }
         "icons/chevron-left.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>"##
         }
@@ -296,6 +301,7 @@ mod tests {
             IconName::Users,
             IconName::Info,
             IconName::ArrowLeft,
+            IconName::ChevronDown,
             IconName::ChevronLeft,
             IconName::ChevronRight,
             IconName::Check,

@@ -1,8 +1,8 @@
 //! Visual `16:9` Episode Grid & Season selector for Title Details.
 //!
 //! Dimmed watched episodes with checkmarks, highlighted next unwatched episode,
-//! subtle `Filler`/`Recap` badges, per-episode `Versions` button (`ListPlaybackOptions`),
-//! and `...` watched/unwatched overflow actions.
+//! subtle `Filler`/`Recap` badges, and clean `...` overflow actions (`Choose version`,
+//! `Mark as watched / unwatched`).
 
 #![forbid(unsafe_code)]
 
@@ -153,7 +153,6 @@ pub(crate) fn render_episode_card(
     visual: &EpisodeVisualState,
     card_width_px: f32,
     cache: &ImageCache,
-    versions_btn: AnyElement,
     more_btn: AnyElement,
     overflow_menu: Option<AnyElement>,
 ) -> gpui::Stateful<Div> {
@@ -324,26 +323,12 @@ pub(crate) fn render_episode_card(
                     )
                 }),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .flex_shrink_0()
-                .child(versions_btn)
-                .child(more_btn),
-        );
+        .child(div().flex().flex_col().flex_shrink_0().child(more_btn));
 
     if let Some(menu) = overflow_menu {
         card = card.child(menu);
     }
     card
-}
-
-/// Subtle per-episode `Versions` icon button (`32×32px`).
-pub(crate) fn episode_versions_btn(idx: usize) -> gpui::Stateful<Div> {
-    icon_button(format!("ep-ver-{idx}"), IconName::Layers, 32.0, false)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// Subtle per-episode `...` overflow menu button (`32×32px`).

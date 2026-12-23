@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, FontWeight, Stateful, div, prelude::*, px, rgba};
 use suyori_contracts::suyori::api::v1::CanonicalMedia;
 
 use crate::ui::components::action_pill::artwork_image;
@@ -13,10 +13,13 @@ use crate::ui::format::{backdrop_url, pick_synopsis, pick_title};
 use crate::ui::image_cache::ImageCache;
 use crate::ui::theme::{RADIUS_FULL, THEME, scrim_hero_bottom, scrim_hero_left, tabular_nums};
 
-/// Render the full-bleed Hero Spotlight (`540px` desktop / `600px` ultrawide).
+/// Render the full-bleed Hero Spotlight (`540px` desktop / `600px` ultrawide)
+/// with smooth fixed-height crossfade transitions (zero layout jitter).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_hero_spotlight(
     media: &CanonicalMedia,
+    prev_backdrop_url: Option<&str>,
+    crossfade_alpha: f32,
     cache: &ImageCache,
     is_ultrawide: bool,
     play_cta: AnyElement,
@@ -24,7 +27,7 @@ pub(crate) fn render_hero_spotlight(
     dot_elements: Vec<AnyElement>,
     prev_arrow: Option<AnyElement>,
     next_arrow: Option<AnyElement>,
-) -> Div {
+) -> Stateful<Div> {
     let height = if is_ultrawide { 600.0 } else { 540.0 };
     let pad_x = if is_ultrawide { 48.0 } else { 32.0 };
     let pad_b = if is_ultrawide { 40.0 } else { 32.0 };
@@ -63,13 +66,28 @@ pub(crate) fn render_hero_spotlight(
     }
     let meta_line = meta_parts.join(" · ");
 
+    let alpha = crossfade_alpha.clamp(0.0, 1.0);
     let mut hero = div()
+        .id("home-hero-spotlight")
         .w_full()
         .h(px(height))
         .relative()
         .overflow_hidden()
         .bg(THEME.canvas_subtle)
-        .child(artwork_image(cache, url.as_deref(), domain))
+        .when(alpha < 0.999 && prev_backdrop_url.is_some(), |d| {
+            d.child(div().absolute().inset_0().child(artwork_image(
+                cache,
+                prev_backdrop_url,
+                domain,
+            )))
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(alpha)
+                .child(artwork_image(cache, url.as_deref(), domain)),
+        )
         .child(div().absolute().inset_0().bg(scrim_hero_left()))
         .child(div().absolute().inset_0().bg(scrim_hero_bottom()))
         .child(

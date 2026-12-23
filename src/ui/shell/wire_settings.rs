@@ -158,10 +158,7 @@ impl RootView {
                         actions.push(
                             filter_chip(format!("prof-sw-{i}"), "Switch", false)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_profile_id = Some(pid_sw.clone());
-                                    this.shelves_by_placement.clear();
-                                    this.send(WorkerRequest::SelectProfile(pid_sw.clone()));
-                                    cx.notify();
+                                    this.switch_active_profile(pid_sw.clone(), cx);
                                 }))
                                 .into_any_element(),
                         );

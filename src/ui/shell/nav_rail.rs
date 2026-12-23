@@ -10,7 +10,7 @@ use crate::ui::icons::{IconName, icon};
 use crate::ui::theme::{RADIUS_FULL, RADIUS_MD, RAIL_WIDTH, THEME};
 
 /// Primary top-level destinations on the `60px` desktop rail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum NavDestination {
     Home,
     Discover,

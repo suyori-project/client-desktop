@@ -81,6 +81,11 @@ jobs:
           SUYORI_WAYLAND_COMPOSITOR: labwc
         run: |
           bash tests/media/wayland.sh cargo test --locked --test media_relay_playback real_libmpv_plays_hevc_ass_multi_audio_over_media_relay -- --ignored --nocapture
+      - name: Verify GPUI Wayland back-navigation scroll restoration and out-of-order response stability
+        env:
+          SUYORI_WAYLAND_COMPOSITOR: labwc
+        run: |
+          bash tests/media/wayland.sh cargo test --locked --lib ui::shell::capture_tests::root_view_back_nav_scroll_restoration_and_out_of_order_stability -- --ignored --nocapture
       - name: Reject missing subtitles
         env:
           SUYORI_WAYLAND_COMPOSITOR: labwc

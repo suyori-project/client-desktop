@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, div, prelude::*, px};
 use suyori_contracts::suyori::api::v1::RankedStreamOption;
 use suyori_contracts::suyori::common::v1::CacheProgress;
 use suyori_contracts::suyori::plugin::v1::AvailabilityState;
@@ -266,13 +266,13 @@ pub(crate) fn modal_header_icon(id: &'static str, ic: IconName) -> gpui::Statefu
     icon_button(id, ic, 36.0, false)
 }
 
-/// Translucent full-viewport backdrop behind modals (`elevation.scrims.modalBackdrop`).
+/// Translucent full-viewport backdrop behind modals (`THEME.modal_backdrop`).
 pub(crate) fn modal_backdrop_overlay(id: &'static str, child: AnyElement) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .absolute()
         .inset_0()
-        .bg(rgba(0x0909_0BBD))
+        .bg(THEME.modal_backdrop)
         .flex()
         .items_center()
         .justify_center()

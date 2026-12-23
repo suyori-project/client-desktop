@@ -13,10 +13,11 @@ use time::{Date, Duration, OffsetDateTime, UtcOffset, Weekday};
 use crate::ui::components::action_pill::artwork_image;
 use crate::ui::format::{episode_code, pick_title, poster_url, proto_to_local, watch_status_color};
 use crate::ui::image_cache::ImageCache;
+use crate::ui::stability::DeferredLoad;
 use crate::ui::theme::{RADIUS_FULL, RADIUS_MD, RADIUS_XS, THEME, tabular_nums};
 
 /// Calendar layout density (`Week` default on desktop/ultrawide, `Month` compact matrix toggle).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum CalendarMode {
     #[default]
     Week,
@@ -31,7 +32,7 @@ pub(crate) struct CalendarState {
     pub library_only: bool,
     pub mode: CalendarMode,
     pub entries: Vec<AiringScheduleEntry>,
-    pub loading: bool,
+    pub load: DeferredLoad,
     pub error: Option<String>,
 }
 
@@ -43,7 +44,7 @@ impl Default for CalendarState {
             library_only: false,
             mode: CalendarMode::Week,
             entries: Vec::new(),
-            loading: false,
+            load: DeferredLoad::default(),
             error: None,
         }
     }
