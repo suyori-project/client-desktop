@@ -18,10 +18,10 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
-  linux:
-    name: Linux package
+  nix:
+    name: Nix flake
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +33,17 @@ jobs:
           package=$(nix build --no-link --print-out-paths --no-write-lock-file)
           "$package/bin/suyori-desktop" --version
           "$package/bin/suyori-desktop" --capabilities | jq -e '.playerEngine == "libmpv"'
+
+  linux:
+    name: Linux package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Cache Cargo registry and git dependencies
+        if: github.ref_type != 'tag'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -183,7 +193,7 @@ jobs:
 
   provenance:
     name: Release provenance
-    needs: [linux, windows]
+    needs: [nix, linux, windows]
     if: github.event_name == 'push' && github.repository == 'suyori-project/client-desktop'
     runs-on: ubuntu-24.04
     permissions:
