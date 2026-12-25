@@ -35,7 +35,8 @@ pub(crate) enum TracksTab {
 pub(crate) fn render_settings_popover(
     speed_buttons: Vec<AnyElement>,
     auto_next_row: AnyElement,
-    auto_skip_row: AnyElement,
+    auto_skip_intro_row: AnyElement,
+    auto_skip_outro_row: AnyElement,
     sub_delay_row: AnyElement,
     ass_styling_row: AnyElement,
     deband_row: AnyElement,
@@ -79,7 +80,8 @@ pub(crate) fn render_settings_popover(
         )
         .child(div().w_full().h(px(1.0)).bg(THEME.border_subtle))
         .child(auto_next_row)
-        .child(auto_skip_row)
+        .child(auto_skip_intro_row)
+        .child(auto_skip_outro_row)
         .child(sub_delay_row)
         .child(ass_styling_row)
         .child(deband_row)

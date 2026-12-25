@@ -5668,7 +5668,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "suyori-client-core"
 version = "0.1.0"
-source = "git+https://github.com/suyori-project/client-core?rev=50dedb0d9fbd6d475fefc1031f7dbbc75e843fca#50dedb0d9fbd6d475fefc1031f7dbbc75e843fca"
+source = "git+https://github.com/suyori-project/client-core?rev=d70ca9d0f2e4df821042901a43cd66eefe2d5cb2#d70ca9d0f2e4df821042901a43cd66eefe2d5cb2"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -5711,6 +5711,7 @@ dependencies = [
  "bite-gp-windows",
  "bite-gpui",
  "dirs",
+ "getrandom 0.3.4",
  "http",
  "http-body-util",
  "hyper",

@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
 
 use crate::ui::components::action_pill::artwork_image;
-use crate::ui::format::{format_ends_at, format_local_clock, format_timestamp};
+use crate::ui::format::{format_duration, format_ends_at, format_local_clock, format_timestamp};
 use crate::ui::icons::{IconName, icon};
 use crate::ui::image_cache::ImageCache;
 use crate::ui::theme::{
@@ -95,7 +95,12 @@ pub(crate) fn render_player_bottom_bar(
     settings_btn: AnyElement,
     fullscreen_btn: AnyElement,
 ) -> Div {
-    let remaining = (duration - position).max(0.0);
+    let has_duration = duration.is_finite() && duration > 0.0;
+    let remaining = if has_duration {
+        (duration - position).max(0.0)
+    } else {
+        0.0
+    };
     let mut left_cluster = div()
         .flex()
         .items_center()
@@ -123,22 +128,22 @@ pub(crate) fn render_player_bottom_bar(
             .child(
                 div()
                     .text_color(THEME.text_secondary)
-                    .child(format!("/ {}", format_timestamp(duration))),
+                    .child(format!("/ {}", format_duration(duration))),
             ),
     );
 
-    let right_cluster = div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(
+    let mut right_cluster = div().flex().items_center().gap(px(6.0));
+    if has_duration {
+        right_cluster = right_cluster.child(
             div()
                 .pr(px(8.0))
                 .text_size(px(12.0))
                 .font_features(tabular_nums())
                 .text_color(THEME.text_tertiary)
                 .child(format_ends_at(remaining)),
-        )
+        );
+    }
+    right_cluster = right_cluster
         .child(versions_btn)
         .child(tracks_btn)
         .child(watch_together_btn)

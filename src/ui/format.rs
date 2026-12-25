@@ -252,6 +252,14 @@ pub(crate) fn format_timestamp(seconds: f64) -> String {
     }
 }
 
+/// Format media duration (`--:--` before duration loads or when non-finite/non-positive).
+pub(crate) fn format_duration(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return "--:--".to_owned();
+    }
+    format_timestamp(seconds)
+}
+
 /// Format runtime or remaining minutes (`24m`, `1h 48m`).
 pub(crate) fn format_minutes(seconds: u32) -> String {
     let mins = seconds / 60;

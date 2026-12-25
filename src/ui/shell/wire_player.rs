@@ -1,134 +1,24 @@
-//! `RootView` render wiring & hotkey dispatch for the immersive zero-copy GPUI Cinema Player.
+//! `RootView` render wiring for the immersive zero-copy GPUI Cinema Player stage.
 
 #![forbid(unsafe_code)]
 
-use std::time::Instant;
-
-use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, gpu_canvas, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, MouseButton, MouseMoveEvent, MouseUpEvent, Window, div,
+    gpu_canvas, prelude::*, px,
+};
 use suyori_contracts::suyori::api::v1::PlaybackFailureReason;
 
 use super::root_view::RootView;
 use crate::ui::components::action_pill::{icon_button, primary_pill, secondary_pill};
 use crate::ui::icons::IconName;
-use crate::ui::player::cinema_player::{
-    PlayerHotkey, render_buffering_pill, render_recovery_overlay,
-};
+use crate::ui::player::cinema_player::{STAGE_DOUBLE_CLICK_DELAY, StageClickAction};
+use crate::ui::player::eof_overlay::{render_buffering_pill, render_recovery_overlay};
 use crate::ui::player::hud_controls::{render_skip_segment_pill, render_up_next_card};
 use crate::ui::player::popovers::{render_stats_for_nerds, stats_close_btn};
-use crate::ui::player::stream_selector::StreamSelectorState;
-use crate::ui::stability::DeferredLoad;
+use crate::ui::player::timeline::{timeline_seconds_from_x, volume_from_bounds_x};
 use crate::ui::worker::WorkerRequest;
 
 impl RootView {
-    pub(super) fn dispatch_player_hotkey(
-        &mut self,
-        hotkey: PlayerHotkey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.player_state.wake_hud();
-        if self.selector.open {
-            if hotkey == PlayerHotkey::EscapeLayer {
-                self.selector.open = false;
-                self.schedule_hud_autohide_check(cx);
-                cx.notify();
-            }
-            return;
-        }
-        match hotkey {
-            PlayerHotkey::TogglePause => {
-                let _ = self.video_player.borrow().toggle_pause();
-            }
-            PlayerHotkey::SeekDelta(delta) => {
-                let _ = self.video_player.borrow().seek_relative(f64::from(delta));
-            }
-            PlayerHotkey::VolumeDelta(delta) => {
-                let vp = self.video_player.borrow();
-                let next = (vp.state.volume + f64::from(delta)).clamp(0.0, 100.0);
-                let _ = vp.set_volume(next);
-            }
-            PlayerHotkey::ToggleMute => {
-                let _ = self.video_player.borrow().toggle_mute();
-            }
-            PlayerHotkey::ToggleFullscreen => {
-                window.toggle_fullscreen();
-            }
-            PlayerHotkey::ToggleSubtitles => {
-                let _ = self.video_player.borrow().toggle_subtitles();
-            }
-            PlayerHotkey::SkipSegment => {
-                let pos = self.video_player.borrow().state.position.unwrap_or(0.0);
-                if let Some(seg) = self.player_state.active_skip(pos) {
-                    let _ = self.video_player.borrow().seek_exact(seg.end_seconds);
-                }
-            }
-            PlayerHotkey::ToggleVersions => {
-                self.open_in_player_versions(cx);
-            }
-            PlayerHotkey::ToggleStats => {
-                self.player_state.stats_open = !self.player_state.stats_open;
-            }
-            PlayerHotkey::EscapeLayer => {
-                self.blur_all_fields();
-                if self.player_state.open_popover.is_some() {
-                    self.player_state.open_popover = None;
-                } else if self.player_state.stats_open {
-                    self.player_state.stats_open = false;
-                } else if window.is_fullscreen() {
-                    window.toggle_fullscreen();
-                } else {
-                    self.exit_player(window, cx);
-                    return;
-                }
-            }
-        }
-        self.schedule_hud_autohide_check(cx);
-        cx.notify();
-    }
-
-    pub(super) fn open_in_player_versions(&mut self, cx: &mut Context<Self>) {
-        self.blur_all_fields();
-        if self.selector.open {
-            self.selector.open = false;
-            self.player_state.wake_hud();
-            self.schedule_hud_autohide_check(cx);
-            cx.notify();
-            return;
-        }
-        let Some(sess) = self.player_state.session.clone() else {
-            return;
-        };
-        let pos = self.video_player.borrow().state.position;
-        let now = Instant::now();
-        let mut load = DeferredLoad::default();
-        let needs_fetch = sess.resolved.alternative_options.is_empty();
-        let seq = if needs_fetch { load.begin(now) } else { 0 };
-        self.selector = StreamSelectorState {
-            open: true,
-            opened_at: Some(now),
-            canonical_media_id: sess.canonical_media_id.clone(),
-            canonical_episode_id: sess.canonical_episode_id.clone(),
-            title: self.player_state.series_title.clone(),
-            subtitle: self.player_state.episode_subtitle.clone(),
-            resume_seconds: pos.filter(|&p| p > 10.0),
-            start_from_beginning: false,
-            active_option_id: Some(sess.resolved.selected_option_id.clone()),
-            options: sess.resolved.alternative_options.clone(),
-            load,
-            ..StreamSelectorState::default()
-        };
-        if needs_fetch {
-            self.schedule_skeleton_reveal(cx);
-            self.send(WorkerRequest::ListPlaybackOptions {
-                media_id: sess.canonical_media_id,
-                episode_id: sess.canonical_episode_id,
-                bypass_cache: false,
-                seq,
-            });
-        }
-        cx.notify();
-    }
-
     pub(super) fn render_player_screen(
         &mut self,
         window: &mut Window,
@@ -147,10 +37,11 @@ impl RootView {
         let position = mpv_state.position.unwrap_or(0.0);
         let duration = mpv_state.duration.unwrap_or(0.0);
         let paused = mpv_state.paused;
-        let hud_visible = self.player_state.hud_visible
-            || paused
-            || self.player_state.open_popover.is_some()
-            || self.selector.open;
+        let buffering = mpv_state.buffering;
+        let modal_open = self.selector.open || self.settings_open;
+        let hud_visible = self
+            .player_state
+            .effective_hud_visible(paused, buffering, modal_open);
 
         // Layer 0: Full-bleed edge-to-edge zero-copy GPU video canvas.
         let video_layer = gpu_canvas(move |gpu| {
@@ -164,28 +55,47 @@ impl RootView {
         })
         .size_full();
 
-        // Dedicated sibling video click layer behind HUD controls so clicks on HUD buttons,
-        // timeline, or popovers never bubble into toggle-pause or dismiss popovers prematurely.
+        // Dedicated sibling video click layer behind HUD controls with double-click fullscreen
+        // disambiguated cleanly from single-click play/pause.
         let video_click_layer = div()
             .id("player-video-click-layer")
             .absolute()
             .inset_0()
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.selector.open {
-                    return;
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                match this
+                    .player_state
+                    .register_stage_click(ev.click_count(), this.selector.open)
+                {
+                    StageClickAction::Ignored => {}
+                    StageClickAction::DismissPopover => {
+                        this.blur_all_fields();
+                        this.schedule_hud_autohide_check(cx);
+                        cx.notify();
+                    }
+                    StageClickAction::ToggleFullscreen => {
+                        window.toggle_fullscreen();
+                        this.schedule_hud_autohide_check(cx);
+                        cx.notify();
+                    }
+                    StageClickAction::ScheduleTogglePause(generation) => {
+                        this.schedule_hud_autohide_check(cx);
+                        cx.spawn(async move |entity, cx| {
+                            cx.background_executor()
+                                .timer(STAGE_DOUBLE_CLICK_DELAY)
+                                .await;
+                            let _ = entity.update(cx, |view, cx| {
+                                if view.player_state.take_pending_toggle_pause(generation) {
+                                    let _ = view.video_player.borrow().toggle_pause();
+                                    view.player_state.wake_hud();
+                                    view.schedule_hud_autohide_check(cx);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                        cx.notify();
+                    }
                 }
-                if this.player_state.open_popover.is_some() {
-                    this.blur_all_fields();
-                    this.player_state.open_popover = None;
-                    this.player_state.wake_hud();
-                    this.schedule_hud_autohide_check(cx);
-                    cx.notify();
-                    return;
-                }
-                let _ = this.video_player.borrow().toggle_pause();
-                this.player_state.wake_hud();
-                this.schedule_hud_autohide_check(cx);
-                cx.notify();
             }));
 
         let mut stage = div()
@@ -194,26 +104,84 @@ impl RootView {
             .w_full()
             .relative()
             .bg(gpui::rgb(0x0000_0000))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
-                let was_hidden = !this.player_state.hud_visible;
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let was_hidden = !this.player_state.hud_visible || this.player_state.cursor_hidden;
+                let left_held = ev.pressed_button == Some(MouseButton::Left);
+
+                if this.player_state.scrubbing_timeline_seconds.is_some() {
+                    if !left_held {
+                        this.commit_active_player_drag(cx);
+                        return;
+                    }
+                    let dur = this.video_player.borrow().state.duration.unwrap_or(0.0);
+                    if let Some(bounds) = this.player_state.timeline_bounds.get()
+                        && let Some(target) =
+                            timeline_seconds_from_x(f32::from(ev.position.x), bounds, dur)
+                    {
+                        this.player_state.scrubbing_timeline_seconds = Some(target);
+                        this.player_state.hover_timeline_seconds = Some(target);
+                        this.player_state.wake_hud();
+                        cx.notify();
+                    }
+                    return;
+                }
+
+                if this.player_state.dragging_volume {
+                    if !left_held {
+                        this.commit_active_player_drag(cx);
+                        return;
+                    }
+                    if let Some(bounds) = this.player_state.volume_bounds.get()
+                        && let Some(pct) = volume_from_bounds_x(f32::from(ev.position.x), bounds)
+                    {
+                        let vp = this.video_player.borrow();
+                        if vp.state.muted && pct > 0.0 {
+                            let _ = vp.toggle_mute();
+                        }
+                        let _ = vp.set_volume(pct);
+                        this.player_state.wake_hud();
+                        cx.notify();
+                    }
+                    return;
+                }
+
                 this.player_state.wake_hud();
                 this.schedule_hud_autohide_check(cx);
                 if was_hidden {
                     cx.notify();
                 }
             }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.commit_active_player_drag(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.commit_active_player_drag(cx);
+                }),
+            )
             .child(video_layer)
             .child(video_click_layer);
 
-        // Layer 1 & 2 & 4: Auto-hiding top + bottom HUD bars.
+        // Layer 1: Non-blocking centered buffering pill rendered BEFORE HUD bars & popovers
+        // and bounded clear of top/bottom HUD zones so it never intercepts interactions.
+        if buffering && self.player_state.eof_state.is_none() {
+            stage = stage.child(render_buffering_pill());
+        }
+
+        // Layer 2: Auto-hiding top + bottom HUD bars.
         if hud_visible {
             let (top_bar, bottom_bar) =
                 self.render_player_hud_bars(win_w, is_fullscreen, &mpv_state, cx);
             stage = stage.child(top_bar).child(bottom_bar);
         }
 
-        // Layer 3: Contextual overlays (Skip Intro/Outro pill, Up Next card, Buffering).
+        // Layer 3: Contextual overlays (Skip Intro/Outro pill, Up Next card).
         if self.player_state.open_popover.is_none()
+            && self.player_state.eof_state.is_none()
             && let Some(skip) = self.player_state.active_skip(position)
             && !self.player_state.should_show_up_next(position, duration)
         {
@@ -258,8 +226,9 @@ impl RootView {
             ));
         }
 
-        if mpv_state.buffering {
-            stage = stage.child(render_buffering_pill());
+        // Layer 4a: EOF auto-next countdown or Replay overlay.
+        if let Some(eof) = self.player_state.eof_state.clone() {
+            stage = stage.child(self.render_player_eof_overlay(eof, cx));
         }
 
         // Layer 4b: Floating Settings / Tracks / Watch Together popovers.

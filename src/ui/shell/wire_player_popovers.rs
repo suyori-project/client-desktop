@@ -53,7 +53,7 @@ impl RootView {
                 }))
                 .into_any_element();
 
-                let auto_skip = popover_toggle_row(
+                let auto_skip_intro = popover_toggle_row(
                     "ps-autoskip",
                     "Auto-skip intro",
                     self.player_state.auto_skip_intro,
@@ -61,6 +61,18 @@ impl RootView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.player_state.auto_skip_intro = !this.player_state.auto_skip_intro;
+                    cx.notify();
+                }))
+                .into_any_element();
+
+                let auto_skip_outro = popover_toggle_row(
+                    "ps-autoskip-outro",
+                    "Auto-skip outro",
+                    self.player_state.auto_skip_outro,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.player_state.auto_skip_outro = !this.player_state.auto_skip_outro;
                     cx.notify();
                 }))
                 .into_any_element();
@@ -143,7 +155,14 @@ impl RootView {
                         .into_any_element();
 
                 render_settings_popover(
-                    speed_btns, auto_next, auto_skip, sub_delay, ass_row, deband_row, stats_row,
+                    speed_btns,
+                    auto_next,
+                    auto_skip_intro,
+                    auto_skip_outro,
+                    sub_delay,
+                    ass_row,
+                    deband_row,
+                    stats_row,
                 )
                 .into_any_element()
             }

@@ -31,7 +31,7 @@
           cargoLock = {
             lockFile = ./Cargo.lock;
             outputHashes = {
-              "suyori-client-core-0.1.0" = "sha256-QTcf3L7iv0W19GV1wuq4T0dOevt3sERtEh08d1h7zKE=";
+              "suyori-client-core-0.1.0" = "sha256-7pplV1B2UQWZ/d4qavZJaEmwImJ+RqvWeVea2uYYZJs=";
               "suyori-contracts-0.1.0" = "sha256-HCq2dBkP9h9ZWg9hl3H1DPC7Qx0OVUOk4i6zCdKxdjg=";
             };
           };

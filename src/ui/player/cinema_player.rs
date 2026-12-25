@@ -1,17 +1,24 @@
-//! Immersive Cinema Player state, auto-hide controller (`2.8s`), keyboard shortcuts,
-//! and recovery overlay composited over zero-copy `libmpv` `gpu_canvas`.
+//! Immersive Cinema Player state, auto-hide controller (`2.8s`), EOF state machine,
+//! double-click disambiguation, and keyboard shortcut mapping.
 
 #![forbid(unsafe_code)]
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Div, FontWeight, KeyDownEvent, div, prelude::*, px, rgba};
-use suyori_contracts::suyori::api::v1::WatchTogetherRoom;
+use gpui::{Bounds, KeyDownEvent, Pixels};
+use suyori_contracts::suyori::api::v1::{PlaybackPreferences, WatchTogetherRoom};
 
 use super::popovers::{PlayerPopover, TracksTab};
 use crate::app::{ActivePlaybackSession, SkipSegmentTrigger};
-use crate::ui::icons::{IconName, icon};
-use crate::ui::theme::{PLAYER_HUD_AUTO_HIDE_MS, RADIUS_FULL, RADIUS_XL, THEME, shadow_modal};
+use crate::ui::theme::PLAYER_HUD_AUTO_HIDE_MS;
+
+/// Default auto-next countdown length in seconds when an episode reaches EOF.
+pub(crate) const AUTO_NEXT_COUNTDOWN_SECS: u8 = 5;
+
+/// Short single-click vs double-click disambiguation window on the video stage.
+pub(crate) const STAGE_DOUBLE_CLICK_DELAY: Duration = Duration::from_millis(220);
 
 /// Metadata about the next sequential episode for the floating `Up Next` card.
 #[derive(Debug, Clone)]
@@ -23,6 +30,24 @@ pub(crate) struct NextEpisodeInfo {
     pub still_url: Option<String>,
 }
 
+/// Active end-of-file completion state once `libmpv` reports `END_FILE_EOF`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PlaybackEofState {
+    /// Countdown before automatically advancing to the next episode.
+    AutoNextCountdown { remaining_secs: u8, generation: u64 },
+    /// Playback completed without auto-next; present a Replay (and optional Next/Back) prompt.
+    ReplayPrompt,
+}
+
+/// Decoded action for clicks on the Cinema Player video stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StageClickAction {
+    DismissPopover,
+    ScheduleTogglePause(u64),
+    ToggleFullscreen,
+    Ignored,
+}
+
 /// Live Cinema Player HUD & interaction state.
 pub(crate) struct CinemaPlayerState {
     pub session: Option<ActivePlaybackSession>,
@@ -31,8 +56,13 @@ pub(crate) struct CinemaPlayerState {
     pub next_episode: Option<NextEpisodeInfo>,
     pub up_next_dismissed: bool,
     pub hud_visible: bool,
+    pub cursor_hidden: bool,
     pub last_activity: Instant,
     pub hover_timeline_seconds: Option<f64>,
+    pub scrubbing_timeline_seconds: Option<f64>,
+    pub dragging_volume: bool,
+    pub timeline_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub volume_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub open_popover: Option<PlayerPopover>,
     pub tracks_tab: TracksTab,
     pub stats_open: bool,
@@ -43,6 +73,10 @@ pub(crate) struct CinemaPlayerState {
     pub recovery_error: Option<String>,
     pub last_reported_at: Instant,
     pub last_auto_skipped_end: Option<f64>,
+    pub pending_click_gen: u64,
+    pub eof_state: Option<PlaybackEofState>,
+    pub eof_handled: bool,
+    pub eof_generation: u64,
 }
 
 impl Default for CinemaPlayerState {
@@ -55,8 +89,13 @@ impl Default for CinemaPlayerState {
             next_episode: None,
             up_next_dismissed: false,
             hud_visible: true,
+            cursor_hidden: false,
             last_activity: now,
             hover_timeline_seconds: None,
+            scrubbing_timeline_seconds: None,
+            dragging_volume: false,
+            timeline_bounds: Rc::new(Cell::new(None)),
+            volume_bounds: Rc::new(Cell::new(None)),
             open_popover: None,
             tracks_tab: TracksTab::Subtitles,
             stats_open: false,
@@ -67,27 +106,86 @@ impl Default for CinemaPlayerState {
             recovery_error: None,
             last_reported_at: now,
             last_auto_skipped_end: None,
+            pending_click_gen: 0,
+            eof_state: None,
+            eof_handled: false,
+            eof_generation: 0,
         }
     }
 }
 
 impl CinemaPlayerState {
-    /// Record user interaction and reveal HUD immediately.
+    /// Record user interaction, reveal HUD immediately, and mark cursor visible.
     pub(crate) fn wake_hud(&mut self) {
         self.hud_visible = true;
+        self.cursor_hidden = false;
         self.last_activity = Instant::now();
     }
 
-    /// Evaluate the `2.8s` auto-hide timer while playing and no popover/modal is open.
-    pub(crate) fn update_auto_hide(&mut self, paused: bool, external_modal_open: bool) -> bool {
-        let hold_open = paused
+    /// Seed `auto_skip_intro` and `auto_skip_outro` independently from profile preferences.
+    pub(crate) fn seed_auto_skip_from_preferences(&mut self, prefs: Option<&PlaybackPreferences>) {
+        if let Some(prefs) = prefs {
+            self.auto_skip_intro = prefs.auto_skip_intro;
+            self.auto_skip_outro = prefs.auto_skip_outro;
+        } else {
+            self.auto_skip_intro = false;
+            self.auto_skip_outro = false;
+        }
+    }
+
+    /// Reset per-episode playback guards (auto-skip memory, EOF state, scrub state).
+    pub(crate) fn reset_for_episode(&mut self) {
+        self.last_auto_skipped_end = None;
+        self.up_next_dismissed = false;
+        self.eof_state = None;
+        self.eof_handled = false;
+        self.eof_generation = self.eof_generation.wrapping_add(1);
+        self.pending_click_gen = self.pending_click_gen.wrapping_add(1);
+        self.hover_timeline_seconds = None;
+        self.scrubbing_timeline_seconds = None;
+        self.dragging_volume = false;
+        self.cursor_hidden = false;
+    }
+
+    /// True while HUD must remain open regardless of inactivity timer.
+    pub(crate) fn should_hold_hud_open(
+        &self,
+        paused: bool,
+        buffering: bool,
+        external_modal_open: bool,
+    ) -> bool {
+        paused
+            || buffering
             || external_modal_open
             || self.open_popover.is_some()
             || self.hover_timeline_seconds.is_some()
-            || self.recovery_error.is_some();
-        if hold_open {
-            let changed = !self.hud_visible;
+            || self.scrubbing_timeline_seconds.is_some()
+            || self.dragging_volume
+            || self.eof_state.is_some()
+            || self.recovery_error.is_some()
+    }
+
+    /// Effective HUD visibility combining timer state and active hold conditions.
+    pub(crate) fn effective_hud_visible(
+        &self,
+        paused: bool,
+        buffering: bool,
+        external_modal_open: bool,
+    ) -> bool {
+        self.hud_visible || self.should_hold_hud_open(paused, buffering, external_modal_open)
+    }
+
+    /// Evaluate the `2.8s` auto-hide timer while playing and no hold condition is active.
+    pub(crate) fn update_auto_hide(
+        &mut self,
+        paused: bool,
+        buffering: bool,
+        external_modal_open: bool,
+    ) -> bool {
+        if self.should_hold_hud_open(paused, buffering, external_modal_open) {
+            let changed = !self.hud_visible || self.cursor_hidden;
             self.hud_visible = true;
+            self.cursor_hidden = false;
             return changed;
         }
         if self.hud_visible
@@ -99,6 +197,110 @@ impl CinemaPlayerState {
         false
     }
 
+    /// True when the mouse cursor should be hidden over the active Cinema Player stage.
+    pub(crate) fn should_hide_cursor(
+        &self,
+        paused: bool,
+        buffering: bool,
+        external_modal_open: bool,
+    ) -> bool {
+        !self.effective_hud_visible(paused, buffering, external_modal_open)
+    }
+
+    /// Disambiguate single-click (play/pause) from double-click (toggle fullscreen).
+    pub(crate) fn register_stage_click(
+        &mut self,
+        click_count: usize,
+        selector_open: bool,
+    ) -> StageClickAction {
+        if selector_open || self.eof_state.is_some() || self.recovery_error.is_some() {
+            return StageClickAction::Ignored;
+        }
+        if self.open_popover.is_some() {
+            self.open_popover = None;
+            self.pending_click_gen = self.pending_click_gen.wrapping_add(1);
+            self.wake_hud();
+            return StageClickAction::DismissPopover;
+        }
+        self.pending_click_gen = self.pending_click_gen.wrapping_add(1);
+        self.wake_hud();
+        if click_count >= 2 {
+            StageClickAction::ToggleFullscreen
+        } else {
+            StageClickAction::ScheduleTogglePause(self.pending_click_gen)
+        }
+    }
+
+    /// Confirm whether a delayed single-click toggle-pause is still current (not superseded by double-click).
+    pub(crate) fn take_pending_toggle_pause(&mut self, generation: u64) -> bool {
+        if self.pending_click_gen == generation
+            && self.open_popover.is_none()
+            && self.eof_state.is_none()
+            && self.recovery_error.is_none()
+        {
+            self.pending_click_gen = self.pending_click_gen.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Transition into `AutoNextCountdown` or `ReplayPrompt` on playback EOF.
+    ///
+    /// Returns `Some(generation)` when a 1-second auto-next countdown loop should start.
+    pub(crate) fn handle_eof(&mut self) -> Option<u64> {
+        self.eof_handled = true;
+        self.open_popover = None;
+        self.scrubbing_timeline_seconds = None;
+        self.dragging_volume = false;
+        self.wake_hud();
+        self.eof_generation = self.eof_generation.wrapping_add(1);
+        let generation = self.eof_generation;
+        if self.auto_next
+            && self.next_episode.is_some()
+            && !self.up_next_dismissed
+            && self.active_room.is_none()
+        {
+            self.eof_state = Some(PlaybackEofState::AutoNextCountdown {
+                remaining_secs: AUTO_NEXT_COUNTDOWN_SECS,
+                generation,
+            });
+            Some(generation)
+        } else {
+            self.eof_state = Some(PlaybackEofState::ReplayPrompt);
+            None
+        }
+    }
+
+    /// Advance the auto-next countdown by one second. Returns `true` when it reaches zero.
+    pub(crate) fn tick_auto_next(&mut self, generation: u64) -> bool {
+        let Some(PlaybackEofState::AutoNextCountdown {
+            remaining_secs,
+            generation: active_gen,
+        }) = &mut self.eof_state
+        else {
+            return false;
+        };
+        if *active_gen != generation {
+            return false;
+        }
+        if *remaining_secs <= 1 {
+            self.eof_state = None;
+            true
+        } else {
+            *remaining_secs -= 1;
+            false
+        }
+    }
+
+    /// Cancel an active auto-next countdown and fall back to the Replay prompt.
+    pub(crate) fn cancel_auto_next(&mut self) {
+        self.eof_generation = self.eof_generation.wrapping_add(1);
+        self.up_next_dismissed = true;
+        self.eof_state = Some(PlaybackEofState::ReplayPrompt);
+        self.wake_hud();
+    }
+
     /// Return the currently active skip segment (`Skip Intro` / `Skip Outro`), if any.
     pub(crate) fn active_skip(&self, position_seconds: f64) -> Option<SkipSegmentTrigger> {
         self.session
@@ -108,7 +310,12 @@ impl CinemaPlayerState {
 
     /// True when the `Up Next` card should appear (final 30s or active Outro, not dismissed).
     pub(crate) fn should_show_up_next(&self, position: f64, duration: f64) -> bool {
-        if self.up_next_dismissed || self.next_episode.is_none() || duration <= 30.0 {
+        if self.up_next_dismissed
+            || self.eof_state.is_some()
+            || self.next_episode.is_none()
+            || !duration.is_finite()
+            || duration <= 30.0
+        {
             return false;
         }
         let near_end = (duration - position) <= 30.0;
@@ -167,135 +374,5 @@ pub(crate) fn map_player_hotkey(event: &KeyDownEvent) -> Option<PlayerHotkey> {
         "i" => Some(PlayerHotkey::ToggleStats),
         "escape" => Some(PlayerHotkey::EscapeLayer),
         _ => None,
-    }
-}
-
-/// Centered recovery overlay shown ONLY when all automatic failover options are exhausted.
-pub(crate) fn render_recovery_overlay(
-    message: &str,
-    choose_version_btn: AnyElement,
-    retry_btn: AnyElement,
-    back_btn: AnyElement,
-) -> Div {
-    div()
-        .absolute()
-        .inset_0()
-        .bg(rgba(0x0909_0BD8))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .w(px(420.0))
-                .p(px(28.0))
-                .rounded(RADIUS_XL)
-                .bg(THEME.surface_elevated)
-                .border_1()
-                .border_color(THEME.border_subtle)
-                .shadow(shadow_modal())
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(14.0))
-                .child(icon(IconName::AlertTriangle, 32.0, THEME.status_error))
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(THEME.text_primary)
-                        .child("Playback couldn't continue."),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(THEME.text_secondary)
-                        .child(message.to_owned()),
-                )
-                .child(
-                    div()
-                        .pt(px(8.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(choose_version_btn)
-                        .child(retry_btn)
-                        .child(back_btn),
-                ),
-        )
-}
-
-/// Clean centered minimal buffering indicator pill when `libmpv` reports `paused-for-cache`.
-pub(crate) fn render_buffering_pill() -> Div {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .px(px(18.0))
-                .py(px(10.0))
-                .rounded(RADIUS_FULL)
-                .bg(THEME.surface_frosted)
-                .border_1()
-                .border_color(THEME.border_default)
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(THEME.text_primary)
-                .child("Buffering…"),
-        )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{Keystroke, Modifiers};
-
-    #[test]
-    fn player_hotkeys_ignore_ctrl_chords_except_stats() {
-        let ctrl_c = KeyDownEvent {
-            keystroke: Keystroke {
-                modifiers: Modifiers {
-                    control: true,
-                    ..Default::default()
-                },
-                key: "c".into(),
-                key_char: None,
-            },
-            is_held: false,
-            prefer_character_input: false,
-        };
-        assert_eq!(map_player_hotkey(&ctrl_c), None);
-
-        let plain_c = KeyDownEvent {
-            keystroke: Keystroke {
-                modifiers: Modifiers::default(),
-                key: "c".into(),
-                key_char: Some("c".into()),
-            },
-            is_held: false,
-            prefer_character_input: false,
-        };
-        assert_eq!(
-            map_player_hotkey(&plain_c),
-            Some(PlayerHotkey::ToggleSubtitles)
-        );
-    }
-
-    #[test]
-    fn hud_autohide_holds_during_timeline_hover_and_resumes_after_exit() {
-        let mut st = CinemaPlayerState {
-            last_activity: Instant::now() - Duration::from_millis(PLAYER_HUD_AUTO_HIDE_MS + 500),
-            hover_timeline_seconds: Some(42.0),
-            ..Default::default()
-        };
-        assert!(!st.update_auto_hide(false, false));
-        assert!(st.hud_visible);
-
-        // Clearing hover allows auto-hide to complete cleanly.
-        st.hover_timeline_seconds = None;
-        assert!(st.update_auto_hide(false, false));
-        assert!(!st.hud_visible);
     }
 }

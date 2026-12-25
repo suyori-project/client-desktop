@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
+use suyori_client_core::playback::episode_resume_progress;
 use suyori_contracts::suyori::api::v1::{CanonicalMedia, GetMediaResponse};
 use suyori_contracts::suyori::plugin::v1::EpisodeMetadata;
 use time::OffsetDateTime;
@@ -136,11 +137,19 @@ pub(crate) fn episode_visual_state(
         .aired_at
         .as_option()
         .is_some_and(|ts| ts.seconds > now_ts);
+    let progress_ratio = if watched {
+        None
+    } else {
+        episode_resume_progress(details, Some(ep_id))
+            .and_then(|r| r.completion_ratio())
+            .filter(|&ratio| ratio > 0.01 && ratio < 0.99)
+            .map(|ratio| ratio as f32)
+    };
     EpisodeVisualState {
         watched,
         is_next_up,
         is_unaired,
-        progress_ratio: None,
+        progress_ratio,
     }
 }
 

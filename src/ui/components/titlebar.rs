@@ -10,7 +10,10 @@ use crate::ui::icons::{IconName, icon};
 use crate::ui::theme::{THEME, TITLEBAR_HEIGHT};
 
 /// Render the slim `#09090B` client-side titlebar strip with window controls on the right.
-pub(crate) fn window_titlebar(title: &str) -> Div {
+pub(crate) fn window_titlebar(
+    title: &str,
+    on_close: impl Fn(&mut Window, &mut gpui::App) + 'static,
+) -> Div {
     let ctrl_btn = |id: &'static str, ic: IconName, danger: bool| {
         div()
             .id(id)
@@ -76,7 +79,8 @@ pub(crate) fn window_titlebar(title: &str) -> Div {
                     },
                 ))
                 .child(ctrl_btn("win-close", IconName::WinClose, true).on_click(
-                    |_, window, cx| {
+                    move |_, window, cx| {
+                        on_close(window, cx);
                         window.remove_window();
                         cx.quit();
                     },
