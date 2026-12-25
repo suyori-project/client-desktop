@@ -172,8 +172,11 @@ impl RootView {
             stage = stage.child(render_buffering_pill());
         }
 
-        // Layer 2: Auto-hiding top + bottom HUD bars.
-        if hud_visible {
+        // Layer 2: Auto-hiding top + bottom HUD bars (suppressed behind blocking EOF/recovery
+        // scrims so no dead ghosted chrome lingers beneath modal completion cards).
+        let blocking_overlay_open =
+            self.player_state.eof_state.is_some() || self.player_state.recovery_error.is_some();
+        if hud_visible && !blocking_overlay_open {
             let (top_bar, bottom_bar) =
                 self.render_player_hud_bars(win_w, is_fullscreen, &mpv_state, cx);
             stage = stage.child(top_bar).child(bottom_bar);

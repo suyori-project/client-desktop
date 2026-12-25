@@ -17,6 +17,17 @@ use crate::ui::views::settings_modal::segment_pill;
 use crate::ui::worker::WorkerRequest;
 use crate::video::MpvTrackKind;
 
+/// Format subtitle delay cleanly (`0.0s` at zero, `+0.5s` when positive, `-0.5s` when negative).
+pub(crate) fn format_subtitle_delay(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds.abs() < 0.05 {
+        "0.0s".to_owned()
+    } else if seconds > 0.0 {
+        format!("+{seconds:.1}s")
+    } else {
+        format!("{seconds:.1}s")
+    }
+}
+
 impl RootView {
     pub(super) fn render_active_player_popover(
         &mut self,
@@ -32,6 +43,7 @@ impl RootView {
                     .map(|rate| {
                         let active = (mpv.speed - rate).abs() < 0.05;
                         filter_chip(format!("spd-{rate}"), format!("{rate}×"), active)
+                            .flex_1()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 let _ = this.video_player.borrow().set_speed(rate);
@@ -110,7 +122,7 @@ impl RootView {
                                     .font_weight(FontWeight::MEDIUM)
                                     .font_features(tabular_nums())
                                     .text_color(THEME.text_primary)
-                                    .child(format!("{cur_delay:+.1}s")),
+                                    .child(format_subtitle_delay(cur_delay)),
                             )
                             .child(filter_chip("ps-delay-inc", "+0.5s", false).on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -240,6 +252,17 @@ impl RootView {
                                         this.video_player.borrow().select_audio_track(Some(tid));
                                     cx.notify();
                                 }))
+                                .into_any_element(),
+                        );
+                    }
+                    if rows.is_empty() {
+                        rows.push(
+                            div()
+                                .px(px(10.0))
+                                .py(px(12.0))
+                                .text_size(px(13.0))
+                                .text_color(THEME.text_tertiary)
+                                .child("No audio tracks available")
                                 .into_any_element(),
                         );
                     }

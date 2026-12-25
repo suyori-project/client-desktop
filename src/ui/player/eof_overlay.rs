@@ -35,7 +35,7 @@ pub(crate) fn render_auto_next_countdown_overlay(
         .justify_center()
         .child(
             div()
-                .w(px(440.0))
+                .w(px(500.0))
                 .p(px(24.0))
                 .rounded(RADIUS_XL)
                 .bg(THEME.surface_frosted)
@@ -98,6 +98,7 @@ pub(crate) fn render_auto_next_countdown_overlay(
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(10.0))
                         .child(play_now_btn)
@@ -117,7 +118,9 @@ pub(crate) fn render_replay_prompt_overlay(
 ) -> Stateful<Div> {
     let mut actions = div()
         .pt(px(4.0))
+        .w_full()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_center()
         .gap(px(10.0))
@@ -138,7 +141,7 @@ pub(crate) fn render_replay_prompt_overlay(
         .justify_center()
         .child(
             div()
-                .w(px(380.0))
+                .w(px(520.0))
                 .p(px(28.0))
                 .rounded(RADIUS_LG)
                 .bg(THEME.surface_frosted)
@@ -184,7 +187,7 @@ pub(crate) fn render_recovery_overlay(
         .justify_center()
         .child(
             div()
-                .w(px(420.0))
+                .w(px(540.0))
                 .p(px(28.0))
                 .rounded(RADIUS_XL)
                 .bg(THEME.surface_elevated)
@@ -212,8 +215,11 @@ pub(crate) fn render_recovery_overlay(
                 .child(
                     div()
                         .pt(px(8.0))
+                        .w_full()
                         .flex()
+                        .flex_wrap()
                         .items_center()
+                        .justify_center()
                         .gap(px(10.0))
                         .child(choose_version_btn)
                         .child(retry_btn)

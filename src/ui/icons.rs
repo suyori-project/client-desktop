@@ -25,8 +25,9 @@ pub(crate) enum IconName {
     Play,
     Pause,
     SkipForward,
+    SeekBack10,
+    SeekFwd10,
     RotateCcw,
-    RotateCw,
     Volume2,
     VolumeX,
     Maximize,
@@ -73,8 +74,9 @@ impl IconName {
             Self::Play => "icons/play.svg",
             Self::Pause => "icons/pause.svg",
             Self::SkipForward => "icons/skip-forward.svg",
+            Self::SeekBack10 => "icons/seek-back-10.svg",
+            Self::SeekFwd10 => "icons/seek-fwd-10.svg",
             Self::RotateCcw => "icons/rotate-ccw.svg",
-            Self::RotateCw => "icons/rotate-cw.svg",
             Self::Volume2 => "icons/volume-2.svg",
             Self::VolumeX => "icons/volume-x.svg",
             Self::Maximize => "icons/maximize.svg",
@@ -177,11 +179,14 @@ fn icon_svg_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/skip-forward.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>"##
         }
+        "icons/seek-back-10.svg" => {
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M9.5 10.5v5"/><rect x="12.5" y="10.5" width="3" height="5" rx="1.5"/></svg>"##
+        }
+        "icons/seek-fwd-10.svg" => {
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M9.5 10.5v5"/><rect x="12.5" y="10.5" width="3" height="5" rx="1.5"/></svg>"##
+        }
         "icons/rotate-ccw.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>"##
-        }
-        "icons/rotate-cw.svg" => {
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>"##
         }
         "icons/volume-2.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>"##
@@ -290,8 +295,9 @@ mod tests {
             IconName::Play,
             IconName::Pause,
             IconName::SkipForward,
+            IconName::SeekBack10,
+            IconName::SeekFwd10,
             IconName::RotateCcw,
-            IconName::RotateCw,
             IconName::Volume2,
             IconName::VolumeX,
             IconName::Maximize,

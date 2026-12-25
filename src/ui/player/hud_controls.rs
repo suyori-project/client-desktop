@@ -3,7 +3,10 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, MouseButton, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, Render, Window, div,
+    prelude::*, px, rgba,
+};
 
 use crate::ui::components::action_pill::artwork_image;
 use crate::ui::format::{format_duration, format_ends_at, format_local_clock, format_timestamp};
@@ -77,8 +80,26 @@ pub(crate) fn render_player_top_bar(
         .child(right)
 }
 
+/// Compute remaining wall-clock seconds adjusted for current playback speed.
+pub(crate) fn remaining_wall_seconds(position: f64, duration: f64, playback_speed: f64) -> f64 {
+    if !duration.is_finite() || duration <= 0.0 {
+        return 0.0;
+    }
+    let pos = if position.is_finite() && position > 0.0 {
+        position
+    } else {
+        0.0
+    };
+    let speed = if playback_speed.is_finite() {
+        playback_speed.max(0.25)
+    } else {
+        1.0
+    };
+    (duration - pos).max(0.0) / speed
+}
+
 /// Bottom Cinema Player transport bar with scrub timeline, transport controls,
-/// tabular time + `Ends at`, and clean right-hand tool icons.
+/// tabular time + speed-adjusted `Ends at`, and clean right-hand tool icons.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_player_bottom_bar(
     timeline: AnyElement,
@@ -89,6 +110,7 @@ pub(crate) fn render_player_bottom_bar(
     volume_control: AnyElement,
     position: f64,
     duration: f64,
+    playback_speed: f64,
     versions_btn: AnyElement,
     tracks_btn: AnyElement,
     watch_together_btn: AnyElement,
@@ -96,11 +118,7 @@ pub(crate) fn render_player_bottom_bar(
     fullscreen_btn: AnyElement,
 ) -> Div {
     let has_duration = duration.is_finite() && duration > 0.0;
-    let remaining = if has_duration {
-        (duration - position).max(0.0)
-    } else {
-        0.0
-    };
+    let remaining = remaining_wall_seconds(position, duration, playback_speed);
     let mut left_cluster = div()
         .flex()
         .items_center()
@@ -292,12 +310,35 @@ pub(crate) fn render_up_next_card(
         .child(play_now_btn)
 }
 
-/// Compact `36×36px` outlined HUD icon control button.
+struct HudTooltip {
+    text: &'static str,
+}
+
+impl Render for HudTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded(RADIUS_SM)
+            .bg(THEME.surface_frosted)
+            .border_1()
+            .border_color(THEME.border_default)
+            .shadow(shadow_popover())
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(THEME.text_primary)
+            .whitespace_nowrap()
+            .child(self.text)
+    }
+}
+
+/// Compact `36×36px` outlined HUD icon control button with Dark Cinema hover tooltip.
 pub(crate) fn hud_icon_btn(
     id: &'static str,
     ic: IconName,
     icon_size: f32,
     active: bool,
+    tooltip_text: &'static str,
 ) -> gpui::Stateful<Div> {
     div()
         .id(id)
@@ -311,6 +352,7 @@ pub(crate) fn hud_icon_btn(
         })
         .hover(|s| s.bg(THEME.action_secondary_bg))
         .cursor_pointer()
+        .tooltip(move |_window, cx| cx.new(|_| HudTooltip { text: tooltip_text }).into())
         .flex()
         .items_center()
         .justify_center()

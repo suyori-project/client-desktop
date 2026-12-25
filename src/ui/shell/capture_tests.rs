@@ -24,6 +24,7 @@ use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::ui::Settings;
 use crate::ui::icons::SuyoriAssets;
+use crate::ui::player::cinema_player::{NextEpisodeInfo, PlaybackEofState};
 use crate::ui::player::popovers::PlayerPopover;
 use crate::ui::stability::ScrollRouteKey;
 use crate::ui::views::calendar_view::CalendarMode;
@@ -85,6 +86,7 @@ const SHOTS: &[ShotSpec] = &[
     shot("06-stream-selector-2560x1080", 2560.0, 1080.0, false),
     shot("07-player-hud-visible-2560x1080", 2560.0, 1080.0, true),
     shot("08-player-hud-hidden-2560x1080", 2560.0, 1080.0, true),
+    shot("08b-player-eof-2560x1080", 2560.0, 1080.0, true),
     shot("09-player-stats-2560x1080", 2560.0, 1080.0, true),
 ];
 
@@ -117,6 +119,8 @@ impl CaptureDriver {
             view.detail.open_episode_menu = None;
             view.player_state.stats_open = false;
             view.player_state.open_popover = None;
+            view.player_state.eof_state = None;
+            view.player_state.eof_handled = false;
             view.player_state.wake_hud();
             view.auth_busy = false;
             if let Some(p) = view.profiles.first_mut()
@@ -172,11 +176,30 @@ impl CaptureDriver {
             } else if spec.name.starts_with("07-player-hud-visible") {
                 view.route = Route::Player;
                 view.player_state.wake_hud();
+                if self.video_loaded && !should_load {
+                    let _ = view.video_player.borrow().seek_exact(2.0);
+                }
+            } else if spec.name.starts_with("08b-player-eof") {
+                view.route = Route::Player;
+                view.player_state.next_episode = Some(NextEpisodeInfo {
+                    canonical_media_id: "m-1".to_owned(),
+                    canonical_episode_id: "m1-ep-7".to_owned(),
+                    code_label: "Ep 7".to_owned(),
+                    title: "Echoes of the Relay".to_owned(),
+                    still_url: None,
+                });
+                view.player_state.eof_state = Some(PlaybackEofState::ReplayPrompt);
             } else if spec.name.starts_with("08-player-hud-hidden") {
                 view.route = Route::Player;
+                if self.video_loaded && !should_load {
+                    let _ = view.video_player.borrow().seek_exact(2.0);
+                }
                 view.player_state.hud_visible = false;
             } else if spec.name.starts_with("09-player-stats") {
                 view.route = Route::Player;
+                if self.video_loaded && !should_load {
+                    let _ = view.video_player.borrow().seek_exact(2.0);
+                }
                 view.player_state.wake_hud();
                 view.player_state.stats_open = true;
             }
@@ -226,14 +249,21 @@ impl CaptureDriver {
             return;
         }
         if spec.needs_video {
-            let keep_hud_awake = !spec.name.starts_with("08-player-hud-hidden");
+            let keep_hud_awake = !spec.name.starts_with("08-player-hud-hidden")
+                && !spec.name.starts_with("08b-player-eof");
             let ready = self.root.update(cx, |v, _| {
                 if keep_hud_awake {
                     v.player_state.wake_hud();
+                } else if spec.name.starts_with("08-player-hud-hidden") {
+                    v.player_state.hud_visible = false;
                 }
                 let mut vp = v.video_player.borrow_mut();
                 let _ = vp.poll();
-                vp.state.frames >= 4 && vp.state.position.unwrap_or(0.0) >= 0.3
+                if vp.state.ended && !spec.name.starts_with("08b-player-eof") {
+                    let _ = vp.load(VideoSource::Local(self.probe_mkv.clone()));
+                    return false;
+                }
+                vp.state.frames >= 4 && !vp.state.seeking && vp.state.position.unwrap_or(0.0) >= 0.3
             });
             if !ready && self.settle_frames < 120 {
                 self.settle_frames += 1;

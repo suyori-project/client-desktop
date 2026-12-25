@@ -147,6 +147,18 @@ impl CinemaPlayerState {
         self.cursor_hidden = false;
     }
 
+    /// Resolve a mouse-up over the timeline rail: only commits a seek if a timeline
+    /// scrub actually started on mouse-down (never seeks on unrelated releases such as
+    /// releasing a volume drag over the timeline).
+    pub(crate) fn finish_timeline_release(&mut self, release_seconds: f64) -> Option<f64> {
+        if self.scrubbing_timeline_seconds.is_some() {
+            self.scrubbing_timeline_seconds = Some(release_seconds);
+            Some(release_seconds)
+        } else {
+            None
+        }
+    }
+
     /// True while HUD must remain open regardless of inactivity timer.
     pub(crate) fn should_hold_hud_open(
         &self,

@@ -174,19 +174,11 @@ pub(crate) fn render_player_timeline(
                 .left(px(0.0))
                 .w(px(track_w * buf_ratio))
                 .bg(THEME.player_progress_buffer),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .w(px(track_w * played_ratio))
-                .bg(THEME.player_progress_fill),
         );
 
     if has_duration {
-        // Skip segments layered ABOVE played progress so they remain visible when scrubbed past.
+        // Skip segments sit BELOW played fill so unplayed windows glow amber while
+        // played playback progress remains unmistakably visible in crisp white.
         for seg in segments {
             if seg.end_seconds > seg.start_seconds {
                 let start_x = ((seg.start_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
@@ -203,20 +195,48 @@ pub(crate) fn render_player_timeline(
                 );
             }
         }
+    }
+
+    track = track.child(
+        div()
+            .absolute()
+            .top(px(0.0))
+            .bottom(px(0.0))
+            .left(px(0.0))
+            .w(px(track_w * played_ratio))
+            .bg(THEME.player_progress_fill),
+    );
+
+    if has_duration {
+        let marker = |x: f32, color: gpui::Rgba| {
+            div()
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(x))
+                .w(px(2.0))
+                .bg(color)
+        };
+        // Subtle 2px amber boundary markers keep passed skip segments discoverable
+        // without obscuring white played progress.
+        for seg in segments {
+            if seg.end_seconds > seg.start_seconds {
+                let start_x = ((seg.start_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
+                let end_x = ((seg.end_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
+                if start_x > 1.0 {
+                    track = track.child(marker(start_x, rgba(0xF59E_0BCC)));
+                }
+                if end_x < track_w - 1.0 {
+                    track = track.child(marker(end_x, rgba(0xF59E_0BCC)));
+                }
+            }
+        }
 
         // Subtle 2px chapter breaks along the timeline.
         for chap in chapters {
             if chap.start_seconds > 1.0 && chap.start_seconds < duration {
                 let x = ((chap.start_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
-                track = track.child(
-                    div()
-                        .absolute()
-                        .top(px(0.0))
-                        .bottom(px(0.0))
-                        .left(px(x))
-                        .w(px(2.0))
-                        .bg(THEME.canvas_base),
-                );
+                track = track.child(marker(x, THEME.canvas_base));
             }
         }
     }

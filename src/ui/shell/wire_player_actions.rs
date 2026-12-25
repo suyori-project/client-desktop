@@ -4,7 +4,10 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, Window, div, prelude::*};
+use gpui::{
+    AnyElement, Context, MouseButton, MouseDownEvent, MouseUpEvent, Window, canvas, div,
+    prelude::*, px,
+};
 
 use super::root_view::RootView;
 use crate::ui::components::action_pill::{primary_pill, secondary_pill};
@@ -13,9 +16,13 @@ use crate::ui::player::cinema_player::{PlaybackEofState, PlayerHotkey};
 use crate::ui::player::eof_overlay::{
     render_auto_next_countdown_overlay, render_replay_prompt_overlay,
 };
+use crate::ui::player::hud_controls::hud_icon_btn;
 use crate::ui::player::stream_selector::StreamSelectorState;
+use crate::ui::player::timeline::volume_from_bounds_x;
 use crate::ui::stability::DeferredLoad;
+use crate::ui::theme::{RADIUS_FULL, THEME};
 use crate::ui::worker::WorkerRequest;
+use crate::video::MpvState;
 
 impl RootView {
     pub(super) fn dispatch_player_hotkey(
@@ -155,6 +162,122 @@ impl RootView {
             self.schedule_hud_autohide_check(cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn render_player_volume_control(
+        &self,
+        mpv_state: &MpvState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let vol_bounds_slot = self.player_state.volume_bounds.clone();
+        let vol_bar_w = vol_bounds_slot
+            .get()
+            .map(|b| f32::from(b.size.width))
+            .filter(|&w| w.is_finite() && w > 1.0)
+            .unwrap_or(76.0);
+        let vol_ratio = if mpv_state.muted {
+            0.0
+        } else {
+            (mpv_state.volume / 100.0).clamp(0.0, 1.0) as f32
+        };
+        let vol_thumb_x = (vol_bar_w * vol_ratio - 5.0).clamp(0.0, (vol_bar_w - 10.0).max(0.0));
+        let dragging_vol = self.player_state.dragging_volume;
+        let is_muted = mpv_state.muted || mpv_state.volume <= 0.0;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                hud_icon_btn(
+                    "player-mute",
+                    if is_muted {
+                        IconName::VolumeX
+                    } else {
+                        IconName::Volume2
+                    },
+                    19.0,
+                    false,
+                    if is_muted { "Unmute (M)" } else { "Mute (M)" },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    let _ = this.video_player.borrow().toggle_mute();
+                    this.player_state.wake_hud();
+                    this.schedule_hud_autohide_check(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                div()
+                    .id("player-volume-bar")
+                    .w(px(76.0))
+                    .h(px(18.0))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.player_state.dragging_volume = true;
+                            if let Some(bounds) = this.player_state.volume_bounds.get()
+                                && let Some(pct) =
+                                    volume_from_bounds_x(f32::from(ev.position.x), bounds)
+                            {
+                                let vp = this.video_player.borrow();
+                                if vp.state.muted && pct > 0.0 {
+                                    let _ = vp.toggle_mute();
+                                }
+                                let _ = vp.set_volume(pct);
+                            }
+                            this.player_state.wake_hud();
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.commit_active_player_drag(cx);
+                        }),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                vol_bounds_slot.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(if dragging_vol { 6.0 } else { 4.0 }))
+                            .rounded(RADIUS_FULL)
+                            .bg(THEME.player_progress_track)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(vol_bar_w * vol_ratio))
+                                    .rounded(RADIUS_FULL)
+                                    .bg(THEME.text_primary),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(vol_thumb_x))
+                            .top(px(4.0))
+                            .w(px(10.0))
+                            .h(px(10.0))
+                            .rounded(RADIUS_FULL)
+                            .bg(THEME.text_primary),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_player_eof_overlay(

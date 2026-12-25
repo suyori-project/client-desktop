@@ -24,6 +24,7 @@ pub(crate) const OPTIONS: &[(&str, &str)] = &[
     ("dscale", "spline64"),
     ("hwdec", "auto-safe"),
     ("sub-ass", "yes"),
+    ("sub-ass-override", "no"),
     ("subs-fallback", "yes"),
     ("embeddedfonts", "yes"),
     ("sub-auto", "no"),
@@ -222,7 +223,7 @@ impl MpvState {
             b"video-params/pixelformat" => self.pixel_format = value.to_owned(),
             b"video-params/hw-pixelformat" => self.hw_pixel_format = value.to_owned(),
             b"hwdec-current" => self.hwdec_current = value.to_owned(),
-            b"sub-ass-override" => self.ass_override = value != "no",
+            b"sub-ass-override" => self.ass_override = matches!(value, "force" | "strip"),
             b"aid" | b"sid" => self.tracks_dirty = true,
             _ => {}
         }
@@ -410,8 +411,19 @@ mod tests {
         assert!(OPTIONS.contains(&("vo", "libmpv")));
         assert!(OPTIONS.contains(&("hwdec", "auto-safe")));
         assert!(OPTIONS.contains(&("sub-ass", "yes")));
+        assert!(OPTIONS.contains(&("sub-ass-override", "no")));
         assert!(OPTIONS.contains(&("embeddedfonts", "yes")));
         assert!(!OPTIONS.iter().any(|(k, _)| *k == "wid"));
+
+        let mut state = MpvState::default();
+        state.text(b"sub-ass-override", "no");
+        assert!(!state.ass_override);
+        state.text(b"sub-ass-override", "scale");
+        assert!(!state.ass_override);
+        state.text(b"sub-ass-override", "force");
+        assert!(state.ass_override);
+        state.text(b"sub-ass-override", "strip");
+        assert!(state.ass_override);
     }
 
     #[test]

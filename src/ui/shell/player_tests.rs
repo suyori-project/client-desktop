@@ -22,19 +22,24 @@ use suyori_contracts::suyori::api::v1::{
 };
 use suyori_contracts::suyori::common::v1::{CanonicalRef, MediaDomain};
 
+use crate::ui::components::action_pill::{primary_pill, secondary_pill};
 use crate::ui::format::format_duration;
+use crate::ui::icons::IconName;
 use crate::ui::image_cache::ImageCache;
 use crate::ui::player::cinema_player::{
     AUTO_NEXT_COUNTDOWN_SECS, CinemaPlayerState, NextEpisodeInfo, PlaybackEofState, PlayerHotkey,
     StageClickAction, map_player_hotkey,
 };
-use crate::ui::player::eof_overlay::render_buffering_pill;
-use crate::ui::player::hud_controls::render_player_bottom_bar;
+use crate::ui::player::eof_overlay::{render_buffering_pill, render_replay_prompt_overlay};
+use crate::ui::player::hud_controls::{remaining_wall_seconds, render_player_bottom_bar};
+use crate::ui::player::popovers::{format_track_label, language_display_name};
 use crate::ui::player::timeline::{
     ratio_from_bounds_x, render_player_timeline, timeline_seconds_from_x, volume_from_bounds_x,
 };
 use crate::ui::shell::playback_resume::{actionable_resume_seconds, resolve_saved_resume};
+use crate::ui::shell::wire_player_popovers::format_subtitle_delay;
 use crate::ui::theme::PLAYER_HUD_AUTO_HIDE_MS;
+use crate::video::{MpvTrack, MpvTrackKind};
 
 fn sample_next_ep() -> NextEpisodeInfo {
     NextEpisodeInfo {
@@ -384,6 +389,7 @@ impl Render for PlayerLayoutHarness {
             div().w(px(110.0)).h(px(36.0)).into_any_element(),
             120.0,
             self.duration,
+            1.0,
             div().w(px(36.0)).h(px(36.0)).into_any_element(),
             div().w(px(36.0)).h(px(36.0)).into_any_element(),
             div().w(px(36.0)).h(px(36.0)).into_any_element(),
@@ -467,4 +473,137 @@ fn timeline_captures_real_bounds_and_buffering_band_clears_hud(cx: &mut TestAppC
         visual_cx.refresh().expect("draw with zero duration");
         assert_eq!(timeline_seconds_from_x(mid_x, tb, 0.0), None);
     }
+}
+
+#[test]
+fn timeline_release_guard_speed_remaining_delay_and_track_labels() {
+    // Releasing mouse over timeline when NOT scrubbing (e.g. ending volume drag) never seeks.
+    let mut state = CinemaPlayerState {
+        dragging_volume: true,
+        ..Default::default()
+    };
+    assert_eq!(state.finish_timeline_release(420.0), None);
+    assert_eq!(state.scrubbing_timeline_seconds, None);
+
+    // Releasing after starting a real timeline scrub commits the release target.
+    state.scrubbing_timeline_seconds = Some(300.0);
+    assert_eq!(state.finish_timeline_release(420.0), Some(420.0));
+
+    // Speed-adjusted remaining seconds for `Ends at HH:MM`.
+    assert!((remaining_wall_seconds(200.0, 1400.0, 1.0) - 1200.0).abs() < 0.01);
+    assert!((remaining_wall_seconds(200.0, 1400.0, 2.0) - 600.0).abs() < 0.01);
+    assert!((remaining_wall_seconds(200.0, 1400.0, 0.5) - 2400.0).abs() < 0.01);
+    assert_eq!(remaining_wall_seconds(200.0, 0.0, 1.5), 0.0);
+
+    // Clean subtitle delay zero formatting (no `+0.0s`).
+    assert_eq!(format_subtitle_delay(0.0), "0.0s");
+    assert_eq!(format_subtitle_delay(-0.0), "0.0s");
+    assert_eq!(format_subtitle_delay(0.5), "+0.5s");
+    assert_eq!(format_subtitle_delay(-1.5), "-1.5s");
+
+    // Human-readable ISO 639-1/2 track language names.
+    assert_eq!(language_display_name("eng"), Some("English"));
+    assert_eq!(language_display_name("jpn"), Some("Japanese"));
+    assert_eq!(language_display_name("fra"), Some("French"));
+    assert_eq!(language_display_name("fre"), Some("French"));
+    let untitled_jpn = MpvTrack {
+        id: 1,
+        kind: MpvTrackKind::Audio,
+        title: String::new(),
+        lang: "jpn".to_owned(),
+        codec: "aac".to_owned(),
+        selected: true,
+        external: false,
+    };
+    assert_eq!(
+        format_track_label(&untitled_jpn),
+        ("Japanese".to_owned(), "AAC".to_owned())
+    );
+    let titled_eng = MpvTrack {
+        id: 2,
+        kind: MpvTrackKind::Subtitle,
+        title: "Signs & Songs".to_owned(),
+        lang: "eng".to_owned(),
+        codec: "ass".to_owned(),
+        selected: true,
+        external: false,
+    };
+    assert_eq!(
+        format_track_label(&titled_eng),
+        ("Signs & Songs".to_owned(), "English · ASS".to_owned())
+    );
+}
+
+struct EofReplayBoundsHarness {
+    bounds: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+}
+
+impl Render for EofReplayBoundsHarness {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let track = |tag: &'static str, child: gpui::AnyElement| {
+            let map = self.bounds.clone();
+            div()
+                .relative()
+                .child(child)
+                .child(
+                    canvas(
+                        move |b, _, _| {
+                            map.borrow_mut().insert(tag, b);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element()
+        };
+        let replay = track(
+            "replay",
+            primary_pill("eof-replay", "Replay", Some(IconName::RotateCcw)).into_any_element(),
+        );
+        let next = track(
+            "next",
+            secondary_pill("eof-next", "Next Episode", Some(IconName::SkipForward))
+                .into_any_element(),
+        );
+        let back = track(
+            "back",
+            secondary_pill("eof-back", "Back", Some(IconName::ArrowLeft)).into_any_element(),
+        );
+        div()
+            .w(px(1440.0))
+            .h(px(900.0))
+            .relative()
+            .child(render_replay_prompt_overlay(
+                "Astral Horizon",
+                "Ep 6 · Beyond the Beacon",
+                replay,
+                Some(next),
+                back,
+            ))
+    }
+}
+
+#[gpui::test]
+fn eof_replay_three_button_row_fits_cleanly_without_overlap(cx: &mut TestAppContext) {
+    let bounds: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let (_view, visual_cx) = cx.add_window_view(|_, _| EofReplayBoundsHarness {
+        bounds: bounds.clone(),
+    });
+    visual_cx.run_until_parked();
+    visual_cx.refresh().expect("draw eof replay");
+
+    let map = bounds.borrow();
+    let replay = map["replay"];
+    let next = map["next"];
+    let back = map["back"];
+
+    // All three pills must share one clean horizontal row without overlapping or wrapping vertically.
+    assert!((f32::from(replay.origin.y) - f32::from(next.origin.y)).abs() < 1.0);
+    assert!((f32::from(next.origin.y) - f32::from(back.origin.y)).abs() < 1.0);
+    let replay_right = f32::from(replay.origin.x) + f32::from(replay.size.width);
+    let next_right = f32::from(next.origin.x) + f32::from(next.size.width);
+    assert!(replay_right + 8.0 <= f32::from(next.origin.x));
+    assert!(next_right + 8.0 <= f32::from(back.origin.x));
 }

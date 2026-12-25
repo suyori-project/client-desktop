@@ -100,23 +100,25 @@ pub(crate) fn resolve_saved_resume(
 }
 
 impl RootView {
+    pub(crate) fn cached_detail_for(&self, media_id: &str) -> Option<&GetMediaResponse> {
+        self.detail
+            .data
+            .as_ref()
+            .filter(|d| d.media.r#ref.canonical_id == media_id)
+            .or_else(|| {
+                self.active_profile_id
+                    .as_deref()
+                    .and_then(|pid| self.profile_caches.for_profile(pid))
+                    .and_then(|cache| cache.get_detail(media_id))
+            })
+    }
+
     pub(crate) fn saved_resume_for(
         &self,
         media: &CanonicalMedia,
         episode_id: Option<&str>,
     ) -> (Option<String>, Option<f64>) {
-        let media_id = media.r#ref.canonical_id.as_str();
-        let active_detail = self
-            .detail
-            .data
-            .as_ref()
-            .filter(|d| d.media.r#ref.canonical_id == media_id);
-        let cached_detail = active_detail.or_else(|| {
-            self.active_profile_id
-                .as_deref()
-                .and_then(|pid| self.profile_caches.for_profile(pid))
-                .and_then(|cache| cache.get_detail(media_id))
-        });
+        let cached_detail = self.cached_detail_for(&media.r#ref.canonical_id);
         resolve_saved_resume(&self.last_positions, cached_detail, media, episode_id)
     }
 
@@ -132,8 +134,17 @@ impl RootView {
         let (effective_ep_id, resume_seconds) =
             self.saved_resume_for(media, explicit_ep_id.as_deref());
 
+        let cached_ep = effective_ep_id.as_deref().and_then(|id| {
+            self.cached_detail_for(&media_id).and_then(|d| {
+                d.episodes
+                    .iter()
+                    .find(|e| e.episode_ref.canonical_episode_id == id)
+            })
+        });
+        let resolved_ep = episode.or(cached_ep);
+
         let title = pick_title(&media.metadata.titles);
-        let subtitle = episode
+        let subtitle = resolved_ep
             .map(|e| {
                 let code = episode_code(e);
                 let et = pick_title(&e.titles);
@@ -153,7 +164,8 @@ impl RootView {
 
         self.player_state.series_title = title.clone();
         self.player_state.episode_subtitle = subtitle.clone();
-        self.player_state.next_episode = self.compute_next_episode(effective_ep_id.as_deref());
+        self.player_state.next_episode =
+            self.compute_next_episode(&media_id, effective_ep_id.as_deref());
 
         let always_choose =
             force_choose || self.current_stream_mode() == StreamSelectionMode::AlwaysChoose;
@@ -207,16 +219,15 @@ impl RootView {
             format!("{} · {}", next.code_label, next.title)
         };
         let resume_seconds = self
-            .detail
-            .data
-            .as_ref()
-            .filter(|d| d.media.r#ref.canonical_id == next.canonical_media_id)
+            .cached_detail_for(&next.canonical_media_id)
             .and_then(|d| episode_resume_progress(d, Some(next.canonical_episode_id.as_str())))
             .and_then(|r| resume_seconds_from_progress(&r));
         self.player_state.episode_subtitle = subtitle;
         self.player_state.reset_for_episode();
-        self.player_state.next_episode =
-            self.compute_next_episode(Some(next.canonical_episode_id.as_str()));
+        self.player_state.next_episode = self.compute_next_episode(
+            &next.canonical_media_id,
+            Some(next.canonical_episode_id.as_str()),
+        );
         self.send(WorkerRequest::ResolvePlayback {
             media_id: next.canonical_media_id,
             episode_id: Some(next.canonical_episode_id),
@@ -249,8 +260,12 @@ impl RootView {
         cx.notify();
     }
 
-    fn compute_next_episode(&self, current_ep_id: Option<&str>) -> Option<NextEpisodeInfo> {
-        let details = self.detail.data.as_ref()?;
+    fn compute_next_episode(
+        &self,
+        media_id: &str,
+        current_ep_id: Option<&str>,
+    ) -> Option<NextEpisodeInfo> {
+        let details = self.cached_detail_for(media_id)?;
         let cur = current_ep_id?;
         let pos = details
             .episodes
