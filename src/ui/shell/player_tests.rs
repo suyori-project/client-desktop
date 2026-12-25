@@ -27,8 +27,8 @@ use crate::ui::format::format_duration;
 use crate::ui::icons::IconName;
 use crate::ui::image_cache::ImageCache;
 use crate::ui::player::cinema_player::{
-    AUTO_NEXT_COUNTDOWN_SECS, CinemaPlayerState, NextEpisodeInfo, PlaybackEofState, PlayerHotkey,
-    StageClickAction, map_player_hotkey,
+    AUTO_NEXT_COUNTDOWN_SECS, CinemaPlayerState, NextEpisodeInfo, PlaybackEofState,
+    StageClickAction,
 };
 use crate::ui::player::eof_overlay::{render_buffering_pill, render_replay_prompt_overlay};
 use crate::ui::player::hud_controls::{remaining_wall_seconds, render_player_bottom_bar};
@@ -36,6 +36,7 @@ use crate::ui::player::popovers::{format_track_label, language_display_name};
 use crate::ui::player::timeline::{
     ratio_from_bounds_x, render_player_timeline, timeline_seconds_from_x, volume_from_bounds_x,
 };
+use crate::ui::shell::keyboard::{PlayerHotkey, map_player_hotkey};
 use crate::ui::shell::playback_resume::{actionable_resume_seconds, resolve_saved_resume};
 use crate::ui::shell::wire_player_popovers::format_subtitle_delay;
 use crate::ui::theme::PLAYER_HUD_AUTO_HIDE_MS;
@@ -485,9 +486,31 @@ fn timeline_release_guard_speed_remaining_delay_and_track_labels() {
     assert_eq!(state.finish_timeline_release(420.0), None);
     assert_eq!(state.scrubbing_timeline_seconds, None);
 
-    // Releasing after starting a real timeline scrub commits the release target.
+    // Releasing after starting a real timeline scrub commits the release target
+    // and clears `hover_timeline_seconds` so HUD/cursor auto-hide resumes cleanly.
     state.scrubbing_timeline_seconds = Some(300.0);
+    state.hover_timeline_seconds = Some(300.0);
+    state.dragging_volume = false;
     assert_eq!(state.finish_timeline_release(420.0), Some(420.0));
+    assert_eq!(state.finish_scrub_commit(), Some(420.0));
+    assert_eq!(state.scrubbing_timeline_seconds, None);
+    assert_eq!(state.hover_timeline_seconds, None);
+    assert!(!state.should_hold_hud_open(false, false, false));
+
+    // EOF also clears lingering hover preview.
+    state.hover_timeline_seconds = Some(600.0);
+    let _ = state.handle_eof();
+    assert_eq!(state.hover_timeline_seconds, None);
+
+    // Audible volume restore remembers last non-zero volume and falls back to 50%.
+    let mut vol_state = CinemaPlayerState {
+        last_nonzero_volume: 0.0,
+        ..Default::default()
+    };
+    assert_eq!(vol_state.audible_restore_volume(), 50.0);
+    vol_state.record_audible_volume(72.0);
+    vol_state.record_audible_volume(0.0);
+    assert_eq!(vol_state.audible_restore_volume(), 72.0);
 
     // Speed-adjusted remaining seconds for `Ends at HH:MM`.
     assert!((remaining_wall_seconds(200.0, 1400.0, 1.0) - 1200.0).abs() < 0.01);

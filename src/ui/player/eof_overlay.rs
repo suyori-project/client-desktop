@@ -8,9 +8,7 @@ use gpui::{AnyElement, Div, FontWeight, MouseButton, Stateful, div, prelude::*, 
 use crate::ui::components::action_pill::artwork_image;
 use crate::ui::icons::{IconName, icon};
 use crate::ui::image_cache::ImageCache;
-use crate::ui::theme::{
-    RADIUS_FULL, RADIUS_LG, RADIUS_MD, RADIUS_XL, THEME, shadow_modal, tabular_nums,
-};
+use crate::ui::theme::{RADIUS_FULL, RADIUS_MD, RADIUS_XL, THEME, shadow_modal, tabular_nums};
 
 /// Centered frosted `Up Next` countdown overlay shown at EOF when `auto_next` is active.
 #[allow(clippy::too_many_arguments)]
@@ -143,7 +141,7 @@ pub(crate) fn render_replay_prompt_overlay(
             div()
                 .w(px(520.0))
                 .p(px(28.0))
-                .rounded(RADIUS_LG)
+                .rounded(RADIUS_XL)
                 .bg(THEME.surface_frosted)
                 .border_1()
                 .border_color(THEME.border_default)

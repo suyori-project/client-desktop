@@ -139,6 +139,8 @@ impl RootView {
                             let _ = vp.toggle_mute();
                         }
                         let _ = vp.set_volume(pct);
+                        drop(vp);
+                        this.player_state.record_audible_volume(pct);
                         this.player_state.wake_hud();
                         cx.notify();
                     }

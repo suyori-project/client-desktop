@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, KeyDownEvent, Pixels};
+use gpui::{Bounds, Pixels};
 use suyori_contracts::suyori::api::v1::{PlaybackPreferences, WatchTogetherRoom};
 
 use super::popovers::{PlayerPopover, TracksTab};
@@ -61,6 +61,7 @@ pub(crate) struct CinemaPlayerState {
     pub hover_timeline_seconds: Option<f64>,
     pub scrubbing_timeline_seconds: Option<f64>,
     pub dragging_volume: bool,
+    pub last_nonzero_volume: f64,
     pub timeline_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub volume_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub open_popover: Option<PlayerPopover>,
@@ -94,6 +95,7 @@ impl Default for CinemaPlayerState {
             hover_timeline_seconds: None,
             scrubbing_timeline_seconds: None,
             dragging_volume: false,
+            last_nonzero_volume: 100.0,
             timeline_bounds: Rc::new(Cell::new(None)),
             volume_bounds: Rc::new(Cell::new(None)),
             open_popover: None,
@@ -156,6 +158,30 @@ impl CinemaPlayerState {
             Some(release_seconds)
         } else {
             None
+        }
+    }
+
+    /// Commit an active timeline scrub and clear any lingering hover preview so
+    /// releasing a drag off the timeline rail never blocks HUD/cursor auto-hide.
+    pub(crate) fn finish_scrub_commit(&mut self) -> Option<f64> {
+        let target = self.scrubbing_timeline_seconds.take()?;
+        self.hover_timeline_seconds = None;
+        Some(target)
+    }
+
+    /// Record the latest audible volume level (`> 0%`) so unmuting from `0%` restores sound.
+    pub(crate) fn record_audible_volume(&mut self, volume: f64) {
+        if volume.is_finite() && volume > 0.0 {
+            self.last_nonzero_volume = volume.clamp(1.0, 100.0);
+        }
+    }
+
+    /// Return the audible volume to restore when unmuting from `0%` (`last_nonzero_volume` or `50%`).
+    pub(crate) fn audible_restore_volume(&self) -> f64 {
+        if self.last_nonzero_volume.is_finite() && self.last_nonzero_volume > 0.0 {
+            self.last_nonzero_volume.clamp(1.0, 100.0)
+        } else {
+            50.0
         }
     }
 
@@ -263,6 +289,7 @@ impl CinemaPlayerState {
     pub(crate) fn handle_eof(&mut self) -> Option<u64> {
         self.eof_handled = true;
         self.open_popover = None;
+        self.hover_timeline_seconds = None;
         self.scrubbing_timeline_seconds = None;
         self.dragging_volume = false;
         self.wake_hud();
@@ -335,56 +362,5 @@ impl CinemaPlayerState {
             .active_skip(position)
             .is_some_and(|s| s.label.contains("Outro") || s.label.contains("Credits"));
         near_end || in_outro
-    }
-}
-
-/// Logical player command decoded from a keyboard shortcut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlayerHotkey {
-    TogglePause,
-    SeekDelta(i32),
-    VolumeDelta(i32),
-    ToggleMute,
-    ToggleFullscreen,
-    ToggleSubtitles,
-    SkipSegment,
-    ToggleVersions,
-    ToggleStats,
-    EscapeLayer,
-}
-
-/// Map a GPUI `KeyDownEvent` to a [`PlayerHotkey`] when no text input is focused.
-/// Ignores browser/OS modifier chords (`Ctrl/Cmd+C`, `Ctrl/Cmd+F`, etc.).
-pub(crate) fn map_player_hotkey(event: &KeyDownEvent) -> Option<PlayerHotkey> {
-    let ks = &event.keystroke;
-    let ctrl_or_cmd = ks.modifiers.control || ks.modifiers.platform;
-    if ks.key == "d" && ctrl_or_cmd && ks.modifiers.shift {
-        return Some(PlayerHotkey::ToggleStats);
-    }
-    if ctrl_or_cmd || ks.modifiers.alt {
-        return None;
-    }
-    match ks.key.as_str() {
-        "space" | "k" => Some(PlayerHotkey::TogglePause),
-        "left" | "j" => Some(PlayerHotkey::SeekDelta(if ks.modifiers.shift {
-            -30
-        } else {
-            -10
-        })),
-        "right" | "l" => Some(PlayerHotkey::SeekDelta(if ks.modifiers.shift {
-            30
-        } else {
-            10
-        })),
-        "up" => Some(PlayerHotkey::VolumeDelta(5)),
-        "down" => Some(PlayerHotkey::VolumeDelta(-5)),
-        "m" => Some(PlayerHotkey::ToggleMute),
-        "f" => Some(PlayerHotkey::ToggleFullscreen),
-        "c" => Some(PlayerHotkey::ToggleSubtitles),
-        "s" => Some(PlayerHotkey::SkipSegment),
-        "v" => Some(PlayerHotkey::ToggleVersions),
-        "i" => Some(PlayerHotkey::ToggleStats),
-        "escape" => Some(PlayerHotkey::EscapeLayer),
-        _ => None,
     }
 }

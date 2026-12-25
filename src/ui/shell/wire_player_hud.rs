@@ -252,7 +252,7 @@ impl RootView {
             IconName::Subtitles,
             19.0,
             self.player_state.open_popover == Some(PlayerPopover::Tracks),
-            "Audio & Subtitles (C)",
+            "Audio & Subtitles (C toggles subs)",
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();

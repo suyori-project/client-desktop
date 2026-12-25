@@ -44,6 +44,7 @@ impl RootView {
                         let active = (mpv.speed - rate).abs() < 0.05;
                         filter_chip(format!("spd-{rate}"), format!("{rate}×"), active)
                             .flex_1()
+                            .justify_center()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 let _ = this.video_player.borrow().set_speed(rate);
@@ -320,6 +321,7 @@ impl RootView {
                     }))
                     .into_any_element();
 
+                let mpv_speed = mpv.speed.clamp(0.25, 4.0);
                 let resync_btn = secondary_pill("wt-resync", "Resync", None)
                     .h(px(34.0))
                     .flex_1()
@@ -328,7 +330,7 @@ impl RootView {
                         this.send(WorkerRequest::SyncRoom {
                             playing: !sample.paused,
                             position_seconds: sample.position_seconds,
-                            playback_rate: 1.0,
+                            playback_rate: mpv_speed,
                             sample,
                         });
                         this.show_toast("Room synced", false);

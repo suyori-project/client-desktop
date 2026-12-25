@@ -9,10 +9,11 @@ use gpui::{
     prelude::*, px,
 };
 
+use super::keyboard::PlayerHotkey;
 use super::root_view::RootView;
 use crate::ui::components::action_pill::{primary_pill, secondary_pill};
 use crate::ui::icons::IconName;
-use crate::ui::player::cinema_player::{PlaybackEofState, PlayerHotkey};
+use crate::ui::player::cinema_player::PlaybackEofState;
 use crate::ui::player::eof_overlay::{
     render_auto_next_countdown_overlay, render_replay_prompt_overlay,
 };
@@ -49,6 +50,9 @@ impl RootView {
                 let _ = self.video_player.borrow().toggle_pause();
             }
             PlayerHotkey::SeekDelta(delta) => {
+                if self.player_state.eof_state.is_some() {
+                    return;
+                }
                 let dur = self.video_player.borrow().state.duration.unwrap_or(0.0);
                 if dur.is_finite() && dur > 0.0 {
                     let _ = self.video_player.borrow().seek_relative(f64::from(delta));
@@ -58,9 +62,11 @@ impl RootView {
                 let vp = self.video_player.borrow();
                 let next = (vp.state.volume + f64::from(delta)).clamp(0.0, 100.0);
                 let _ = vp.set_volume(next);
+                drop(vp);
+                self.player_state.record_audible_volume(next);
             }
             PlayerHotkey::ToggleMute => {
-                let _ = self.video_player.borrow().toggle_mute();
+                self.toggle_player_mute();
             }
             PlayerHotkey::ToggleFullscreen => {
                 window.toggle_fullscreen();
@@ -141,9 +147,30 @@ impl RootView {
         cx.notify();
     }
 
+    pub(super) fn toggle_player_mute(&mut self) {
+        let (muted, vol) = {
+            let vp = self.video_player.borrow();
+            (vp.state.muted, vp.state.volume)
+        };
+        if muted {
+            let vp = self.video_player.borrow();
+            let _ = vp.toggle_mute();
+            if vol <= 0.0 {
+                let restore = self.player_state.audible_restore_volume();
+                let _ = vp.set_volume(restore);
+            }
+        } else if vol <= 0.0 {
+            let restore = self.player_state.audible_restore_volume();
+            let _ = self.video_player.borrow().set_volume(restore);
+        } else {
+            self.player_state.record_audible_volume(vol);
+            let _ = self.video_player.borrow().toggle_mute();
+        }
+    }
+
     pub(super) fn commit_active_player_drag(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
-        if let Some(target) = self.player_state.scrubbing_timeline_seconds.take() {
+        if let Some(target) = self.player_state.finish_scrub_commit() {
             let dur = self.video_player.borrow().state.duration.unwrap_or(0.0);
             if dur.is_finite() && dur > 0.0 {
                 let _ = self
@@ -201,7 +228,7 @@ impl RootView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
-                    let _ = this.video_player.borrow().toggle_mute();
+                    this.toggle_player_mute();
                     this.player_state.wake_hud();
                     this.schedule_hud_autohide_check(cx);
                     cx.notify();
@@ -230,6 +257,8 @@ impl RootView {
                                     let _ = vp.toggle_mute();
                                 }
                                 let _ = vp.set_volume(pct);
+                                drop(vp);
+                                this.player_state.record_audible_volume(pct);
                             }
                             this.player_state.wake_hud();
                             cx.notify();

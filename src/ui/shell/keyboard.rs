@@ -10,8 +10,58 @@ use super::focus::ActiveTextInput;
 use super::nav_rail::NavDestination;
 use super::root_view::{RootView, Route};
 use crate::ui::components::text_input::TextKeyAction;
-use crate::ui::player::cinema_player::map_player_hotkey;
 use crate::ui::worker::WorkerRequest;
+
+/// Logical player command decoded from a keyboard shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerHotkey {
+    TogglePause,
+    SeekDelta(i32),
+    VolumeDelta(i32),
+    ToggleMute,
+    ToggleFullscreen,
+    ToggleSubtitles,
+    SkipSegment,
+    ToggleVersions,
+    ToggleStats,
+    EscapeLayer,
+}
+
+/// Map a GPUI `KeyDownEvent` to a [`PlayerHotkey`] when no text input is focused.
+/// Ignores browser/OS modifier chords (`Ctrl/Cmd+C`, `Ctrl/Cmd+F`, etc.).
+pub(crate) fn map_player_hotkey(event: &KeyDownEvent) -> Option<PlayerHotkey> {
+    let ks = &event.keystroke;
+    let ctrl_or_cmd = ks.modifiers.control || ks.modifiers.platform;
+    if ks.key == "d" && ctrl_or_cmd && ks.modifiers.shift {
+        return Some(PlayerHotkey::ToggleStats);
+    }
+    if ctrl_or_cmd || ks.modifiers.alt {
+        return None;
+    }
+    match ks.key.as_str() {
+        "space" | "k" => Some(PlayerHotkey::TogglePause),
+        "left" | "j" => Some(PlayerHotkey::SeekDelta(if ks.modifiers.shift {
+            -30
+        } else {
+            -10
+        })),
+        "right" | "l" => Some(PlayerHotkey::SeekDelta(if ks.modifiers.shift {
+            30
+        } else {
+            10
+        })),
+        "up" => Some(PlayerHotkey::VolumeDelta(5)),
+        "down" => Some(PlayerHotkey::VolumeDelta(-5)),
+        "m" => Some(PlayerHotkey::ToggleMute),
+        "f" => Some(PlayerHotkey::ToggleFullscreen),
+        "c" => Some(PlayerHotkey::ToggleSubtitles),
+        "s" => Some(PlayerHotkey::SkipSegment),
+        "v" => Some(PlayerHotkey::ToggleVersions),
+        "i" => Some(PlayerHotkey::ToggleStats),
+        "escape" => Some(PlayerHotkey::EscapeLayer),
+        _ => None,
+    }
+}
 
 impl RootView {
     pub(super) fn handle_key_down(
@@ -74,8 +124,28 @@ impl RootView {
                 return;
             }
             Some(ActiveTextInput::RoomCode) => {
-                if self.room_code_field.handle_key(event, clipboard) != TextKeyAction::Ignored {
-                    cx.notify();
+                match self.room_code_field.handle_key(event, clipboard) {
+                    TextKeyAction::Submit => {
+                        let code = self.room_code_field.value.trim().to_owned();
+                        if !code.is_empty() {
+                            self.room_code_field.focused = false;
+                            let sample = {
+                                let vp = self.video_player.borrow();
+                                vp.state.progress().unwrap_or(crate::app::PlaybackProgress {
+                                    position_seconds: vp.state.position.unwrap_or(0.0),
+                                    duration_seconds: vp.state.duration.unwrap_or(0.0),
+                                    paused: vp.state.paused,
+                                })
+                            };
+                            self.send(WorkerRequest::JoinRoom {
+                                room_id: code,
+                                sample,
+                            });
+                            cx.notify();
+                        }
+                    }
+                    TextKeyAction::Changed | TextKeyAction::Escape => cx.notify(),
+                    TextKeyAction::Ignored => {}
                 }
                 return;
             }
