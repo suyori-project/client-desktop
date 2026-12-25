@@ -135,8 +135,8 @@ impl RootView {
                         && let Some(pct) = volume_from_bounds_x(f32::from(ev.position.x), bounds)
                     {
                         let vp = this.video_player.borrow();
-                        if vp.state.muted && pct > 0.0 {
-                            let _ = vp.toggle_mute();
+                        if pct > 0.0 {
+                            let _ = vp.set_muted(false);
                         }
                         let _ = vp.set_volume(pct);
                         drop(vp);

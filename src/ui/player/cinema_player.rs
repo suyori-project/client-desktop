@@ -149,6 +149,19 @@ impl CinemaPlayerState {
         self.cursor_hidden = false;
     }
 
+    /// Clear active EOF UI while transitioning to a replayed or next episode, keeping
+    /// `eof_handled = true` until `start_video_session` loads the new stream so polling
+    /// during async `ResolvePlayback` cannot re-trigger EOF from a stale ended state.
+    pub(crate) fn prepare_for_pending_episode(&mut self) {
+        self.reset_for_episode();
+        self.eof_handled = true;
+    }
+
+    /// Cancel any pending delayed single-click stage pause/play toggle.
+    pub(crate) fn cancel_pending_stage_click(&mut self) {
+        self.pending_click_gen = self.pending_click_gen.wrapping_add(1);
+    }
+
     /// Resolve a mouse-up over the timeline rail: only commits a seek if a timeline
     /// scrub actually started on mouse-down (never seeks on unrelated releases such as
     /// releasing a volume drag over the timeline).

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Pixels, canvas, div, img, prelude::*, px, rgba,
+    ObjectFit, Pixels, canvas, div, img, prelude::*, px,
 };
 use suyori_contracts::suyori::plugin::v1::{ChapterMark, MediaSegment, TrickplaySheet};
 
@@ -224,10 +224,10 @@ pub(crate) fn render_player_timeline(
                 let start_x = ((seg.start_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
                 let end_x = ((seg.end_seconds / duration).clamp(0.0, 1.0) as f32) * track_w;
                 if start_x > 1.0 {
-                    track = track.child(marker(start_x, rgba(0xF59E_0BCC)));
+                    track = track.child(marker(start_x, THEME.player_skip_segment));
                 }
                 if end_x < track_w - 1.0 {
-                    track = track.child(marker(end_x, rgba(0xF59E_0BCC)));
+                    track = track.child(marker(end_x, THEME.player_skip_segment));
                 }
             }
         }
@@ -292,7 +292,7 @@ pub(crate) fn render_player_timeline(
             .px(px(10.0))
             .py(px(4.0))
             .rounded(RADIUS_SM)
-            .bg(rgba(0x0909_0BE0))
+            .bg(THEME.surface_frosted_modal)
             .border_1()
             .border_color(THEME.border_subtle)
             .flex()

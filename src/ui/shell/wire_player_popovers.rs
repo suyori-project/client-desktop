@@ -205,12 +205,18 @@ impl RootView {
 
                 let mut rows: Vec<AnyElement> = Vec::new();
                 if self.player_state.tracks_tab == TracksTab::Subtitles {
+                    let sub_tracks: Vec<_> = mpv
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == MpvTrackKind::Subtitle)
+                        .collect();
+                    let has_selected_sub = sub_tracks.iter().any(|t| t.selected);
                     rows.push(
                         track_option_row(
                             "sub-off".to_owned(),
                             "Off".to_owned(),
                             String::new(),
-                            !mpv.subtitles,
+                            !mpv.subtitles || !has_selected_sub,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
@@ -219,27 +225,36 @@ impl RootView {
                         }))
                         .into_any_element(),
                     );
-                    for t in mpv
-                        .tracks
-                        .iter()
-                        .filter(|t| t.kind == MpvTrackKind::Subtitle)
-                    {
-                        let tid = t.id;
-                        let (label, meta) = format_track_label(t);
+                    if sub_tracks.is_empty() {
                         rows.push(
-                            track_option_row(
-                                format!("sub-{tid}"),
-                                label,
-                                meta,
-                                mpv.subtitles && t.selected,
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let _ = this.video_player.borrow().select_subtitle_track(Some(tid));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
+                            div()
+                                .px(px(10.0))
+                                .py(px(12.0))
+                                .text_size(px(13.0))
+                                .text_color(THEME.text_tertiary)
+                                .child("No subtitle tracks available")
+                                .into_any_element(),
                         );
+                    } else {
+                        for t in sub_tracks {
+                            let tid = t.id;
+                            let (label, meta) = format_track_label(t);
+                            rows.push(
+                                track_option_row(
+                                    format!("sub-{tid}"),
+                                    label,
+                                    meta,
+                                    mpv.subtitles && t.selected,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let _ =
+                                        this.video_player.borrow().select_subtitle_track(Some(tid));
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                            );
+                        }
                     }
                 } else {
                     for t in mpv.tracks.iter().filter(|t| t.kind == MpvTrackKind::Audio) {

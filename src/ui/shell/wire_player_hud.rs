@@ -154,6 +154,7 @@ impl RootView {
         )
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
+            this.player_state.cancel_pending_stage_click();
             if this.player_state.eof_state.is_some() {
                 this.replay_current_episode(cx);
                 return;

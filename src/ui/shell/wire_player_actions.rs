@@ -43,6 +43,7 @@ impl RootView {
         }
         match hotkey {
             PlayerHotkey::TogglePause => {
+                self.player_state.cancel_pending_stage_click();
                 if self.player_state.eof_state.is_some() {
                     self.replay_current_episode(cx);
                     return;
@@ -61,6 +62,9 @@ impl RootView {
             PlayerHotkey::VolumeDelta(delta) => {
                 let vp = self.video_player.borrow();
                 let next = (vp.state.volume + f64::from(delta)).clamp(0.0, 100.0);
+                if delta > 0 && vp.state.muted {
+                    let _ = vp.set_muted(false);
+                }
                 let _ = vp.set_volume(next);
                 drop(vp);
                 self.player_state.record_audible_volume(next);
@@ -148,23 +152,17 @@ impl RootView {
     }
 
     pub(super) fn toggle_player_mute(&mut self) {
-        let (muted, vol) = {
-            let vp = self.video_player.borrow();
-            (vp.state.muted, vp.state.volume)
-        };
-        if muted {
-            let vp = self.video_player.borrow();
-            let _ = vp.toggle_mute();
+        let vp = self.video_player.borrow();
+        let (muted, vol) = (vp.state.muted, vp.state.volume);
+        if muted || vol <= 0.0 {
+            let _ = vp.set_muted(false);
             if vol <= 0.0 {
-                let restore = self.player_state.audible_restore_volume();
-                let _ = vp.set_volume(restore);
+                let _ = vp.set_volume(self.player_state.audible_restore_volume());
             }
-        } else if vol <= 0.0 {
-            let restore = self.player_state.audible_restore_volume();
-            let _ = self.video_player.borrow().set_volume(restore);
         } else {
+            let _ = vp.set_muted(true);
+            drop(vp);
             self.player_state.record_audible_volume(vol);
-            let _ = self.video_player.borrow().toggle_mute();
         }
     }
 
@@ -253,8 +251,8 @@ impl RootView {
                                     volume_from_bounds_x(f32::from(ev.position.x), bounds)
                             {
                                 let vp = this.video_player.borrow();
-                                if vp.state.muted && pct > 0.0 {
-                                    let _ = vp.toggle_mute();
+                                if pct > 0.0 {
+                                    let _ = vp.set_muted(false);
                                 }
                                 let _ = vp.set_volume(pct);
                                 drop(vp);
@@ -314,13 +312,8 @@ impl RootView {
         eof: PlaybackEofState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match eof {
-            PlaybackEofState::AutoNextCountdown { remaining_secs, .. }
-                if self.player_state.next_episode.is_some() =>
-            {
-                let Some(next) = self.player_state.next_episode.clone() else {
-                    return div().into_any_element();
-                };
+        match (eof, self.player_state.next_episode.clone()) {
+            (PlaybackEofState::AutoNextCountdown { remaining_secs, .. }, Some(next)) => {
                 let next_play = next.clone();
                 let play_now = primary_pill("eof-play-next", "Play Now", Some(IconName::Play))
                     .flex_1()
@@ -354,21 +347,35 @@ impl RootView {
                 )
                 .into_any_element()
             }
-            _ => {
-                let replay = primary_pill("eof-replay", "Replay", Some(IconName::RotateCcw))
-                    .on_click(cx.listener(|this, _, _, cx| {
+            (_, next_ep) => {
+                let mk_replay = |primary: bool| {
+                    let pill = if primary {
+                        primary_pill("eof-replay", "Replay", Some(IconName::RotateCcw))
+                    } else {
+                        secondary_pill("eof-replay", "Replay", Some(IconName::RotateCcw))
+                    };
+                    pill.on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.replay_current_episode(cx);
                     }))
-                    .into_any_element();
-                let next_btn = self.player_state.next_episode.clone().map(|next| {
-                    secondary_pill("eof-next", "Next Episode", Some(IconName::SkipForward))
+                    .into_any_element()
+                };
+                let (primary_btn, secondary_btn) = if let Some(next) = next_ep {
+                    let label = if next.code_label.trim().is_empty() {
+                        "Next Episode".to_owned()
+                    } else {
+                        format!("Next: {}", next.code_label)
+                    };
+                    let next_primary = primary_pill("eof-next", label, Some(IconName::SkipForward))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.advance_to_next_episode(next.clone(), cx);
                         }))
-                        .into_any_element()
-                });
+                        .into_any_element();
+                    (next_primary, Some(mk_replay(false)))
+                } else {
+                    (mk_replay(true), None)
+                };
                 let back = secondary_pill("eof-back", "Back", Some(IconName::ArrowLeft))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
@@ -378,8 +385,8 @@ impl RootView {
                 render_replay_prompt_overlay(
                     &self.player_state.series_title,
                     &self.player_state.episode_subtitle,
-                    replay,
-                    next_btn,
+                    primary_btn,
+                    secondary_btn,
                     back,
                 )
                 .into_any_element()

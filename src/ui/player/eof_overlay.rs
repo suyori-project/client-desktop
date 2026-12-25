@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use gpui::{AnyElement, Div, FontWeight, MouseButton, Stateful, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Div, FontWeight, MouseButton, Stateful, div, prelude::*, px};
 
 use crate::ui::components::action_pill::artwork_image;
 use crate::ui::icons::{IconName, icon};
@@ -26,7 +26,7 @@ pub(crate) fn render_auto_next_countdown_overlay(
         .id("player-eof-autonext")
         .absolute()
         .inset_0()
-        .bg(rgba(0x0909_0BD0))
+        .bg(THEME.modal_backdrop)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .items_center()
@@ -110,8 +110,8 @@ pub(crate) fn render_auto_next_countdown_overlay(
 pub(crate) fn render_replay_prompt_overlay(
     series_title: &str,
     episode_subtitle: &str,
-    replay_btn: AnyElement,
-    next_ep_btn: Option<AnyElement>,
+    primary_btn: AnyElement,
+    secondary_btn: Option<AnyElement>,
     back_btn: AnyElement,
 ) -> Stateful<Div> {
     let mut actions = div()
@@ -122,9 +122,9 @@ pub(crate) fn render_replay_prompt_overlay(
         .items_center()
         .justify_center()
         .gap(px(10.0))
-        .child(replay_btn);
-    if let Some(next_btn) = next_ep_btn {
-        actions = actions.child(next_btn);
+        .child(primary_btn);
+    if let Some(sec_btn) = secondary_btn {
+        actions = actions.child(sec_btn);
     }
     actions = actions.child(back_btn);
 
@@ -132,7 +132,7 @@ pub(crate) fn render_replay_prompt_overlay(
         .id("player-eof-replay")
         .absolute()
         .inset_0()
-        .bg(rgba(0x0909_0BD0))
+        .bg(THEME.modal_backdrop)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .items_center()
@@ -179,7 +179,7 @@ pub(crate) fn render_recovery_overlay(
     div()
         .absolute()
         .inset_0()
-        .bg(rgba(0x0909_0BD8))
+        .bg(THEME.modal_backdrop)
         .flex()
         .items_center()
         .justify_center()

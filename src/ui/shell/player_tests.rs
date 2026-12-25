@@ -189,6 +189,26 @@ fn eof_transitions_to_auto_next_countdown_and_replay_prompt() {
         state_last_ep.eof_state,
         Some(PlaybackEofState::ReplayPrompt)
     );
+
+    // Polling while `vp.state.ended == true` after requesting Replay / Next Episode must NOT
+    // re-trigger EOF until `reset_for_episode()` runs when the new stream actually starts.
+    state_last_ep.prepare_for_pending_episode();
+    assert_eq!(state_last_ep.eof_state, None);
+    assert!(
+        state_last_ep.eof_handled,
+        "eof_handled must stay true while ResolvePlayback is in flight"
+    );
+    let simulated_ended = true;
+    if simulated_ended && !state_last_ep.eof_handled {
+        let _ = state_last_ep.handle_eof();
+    }
+    assert_eq!(
+        state_last_ep.eof_state, None,
+        "stale vp.state.ended during pending replay/next transition must not re-open EOF overlay"
+    );
+    // Once the new stream loads, `reset_for_episode` re-arms EOF detection.
+    state_last_ep.reset_for_episode();
+    assert!(!state_last_ep.eof_handled);
 }
 
 #[test]
@@ -269,6 +289,13 @@ fn double_click_disambiguates_fullscreen_from_single_click_toggle_pause() {
         panic!("expected scheduled toggle pause");
     };
     assert!(state.take_pending_toggle_pause(gen2));
+
+    // Explicit Play/Pause button or Space hotkey cancels any pending stage single-click toggle.
+    let StageClickAction::ScheduleTogglePause(gen3) = state.register_stage_click(1, false) else {
+        panic!("expected scheduled toggle pause");
+    };
+    state.cancel_pending_stage_click();
+    assert!(!state.take_pending_toggle_pause(gen3));
 }
 
 #[test]
@@ -580,14 +607,13 @@ impl Render for EofReplayBoundsHarness {
                 )
                 .into_any_element()
         };
-        let replay = track(
-            "replay",
-            primary_pill("eof-replay", "Replay", Some(IconName::RotateCcw)).into_any_element(),
-        );
         let next = track(
             "next",
-            secondary_pill("eof-next", "Next Episode", Some(IconName::SkipForward))
-                .into_any_element(),
+            primary_pill("eof-next", "Next: Ep 7", Some(IconName::SkipForward)).into_any_element(),
+        );
+        let replay = track(
+            "replay",
+            secondary_pill("eof-replay", "Replay", Some(IconName::RotateCcw)).into_any_element(),
         );
         let back = track(
             "back",
@@ -600,8 +626,8 @@ impl Render for EofReplayBoundsHarness {
             .child(render_replay_prompt_overlay(
                 "Astral Horizon",
                 "Ep 6 · Beyond the Beacon",
-                replay,
-                Some(next),
+                next,
+                Some(replay),
                 back,
             ))
     }
@@ -618,15 +644,15 @@ fn eof_replay_three_button_row_fits_cleanly_without_overlap(cx: &mut TestAppCont
     visual_cx.refresh().expect("draw eof replay");
 
     let map = bounds.borrow();
-    let replay = map["replay"];
     let next = map["next"];
+    let replay = map["replay"];
     let back = map["back"];
 
     // All three pills must share one clean horizontal row without overlapping or wrapping vertically.
-    assert!((f32::from(replay.origin.y) - f32::from(next.origin.y)).abs() < 1.0);
-    assert!((f32::from(next.origin.y) - f32::from(back.origin.y)).abs() < 1.0);
-    let replay_right = f32::from(replay.origin.x) + f32::from(replay.size.width);
+    assert!((f32::from(next.origin.y) - f32::from(replay.origin.y)).abs() < 1.0);
+    assert!((f32::from(replay.origin.y) - f32::from(back.origin.y)).abs() < 1.0);
     let next_right = f32::from(next.origin.x) + f32::from(next.size.width);
-    assert!(replay_right + 8.0 <= f32::from(next.origin.x));
-    assert!(next_right + 8.0 <= f32::from(back.origin.x));
+    let replay_right = f32::from(replay.origin.x) + f32::from(replay.size.width);
+    assert!(next_right + 8.0 <= f32::from(replay.origin.x));
+    assert!(replay_right + 8.0 <= f32::from(back.origin.x));
 }

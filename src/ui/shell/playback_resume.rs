@@ -223,7 +223,8 @@ impl RootView {
             .and_then(|d| episode_resume_progress(d, Some(next.canonical_episode_id.as_str())))
             .and_then(|r| resume_seconds_from_progress(&r));
         self.player_state.episode_subtitle = subtitle;
-        self.player_state.reset_for_episode();
+        self.video_player.borrow_mut().state.ended = false;
+        self.player_state.prepare_for_pending_episode();
         self.player_state.next_episode = self.compute_next_episode(
             &next.canonical_media_id,
             Some(next.canonical_episode_id.as_str()),
@@ -247,7 +248,8 @@ impl RootView {
             .clone()
             .unwrap_or_else(|| sess.canonical_media_id.clone());
         self.last_positions.remove(&key);
-        self.player_state.reset_for_episode();
+        self.video_player.borrow_mut().state.ended = false;
+        self.player_state.prepare_for_pending_episode();
         let preferred = (!sess.resolved.selected_option_id.trim().is_empty())
             .then_some(sess.resolved.selected_option_id);
         self.send(WorkerRequest::ResolvePlayback {

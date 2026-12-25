@@ -177,7 +177,13 @@ impl CaptureDriver {
                 view.route = Route::Player;
                 view.player_state.wake_hud();
                 if self.video_loaded && !should_load {
-                    let _ = view.video_player.borrow().seek_exact(2.0);
+                    let mut vp = view.video_player.borrow_mut();
+                    if vp.state.ended {
+                        vp.state.ended = false;
+                        let _ = vp.load(VideoSource::Local(mkv.clone()));
+                    } else {
+                        let _ = vp.seek_exact(2.0);
+                    }
                 }
             } else if spec.name.starts_with("08b-player-eof") {
                 view.route = Route::Player;
@@ -192,13 +198,25 @@ impl CaptureDriver {
             } else if spec.name.starts_with("08-player-hud-hidden") {
                 view.route = Route::Player;
                 if self.video_loaded && !should_load {
-                    let _ = view.video_player.borrow().seek_exact(2.0);
+                    let mut vp = view.video_player.borrow_mut();
+                    if vp.state.ended {
+                        vp.state.ended = false;
+                        let _ = vp.load(VideoSource::Local(mkv.clone()));
+                    } else {
+                        let _ = vp.seek_exact(2.0);
+                    }
                 }
                 view.player_state.hud_visible = false;
             } else if spec.name.starts_with("09-player-stats") {
                 view.route = Route::Player;
                 if self.video_loaded && !should_load {
-                    let _ = view.video_player.borrow().seek_exact(2.0);
+                    let mut vp = view.video_player.borrow_mut();
+                    if vp.state.ended {
+                        vp.state.ended = false;
+                        let _ = vp.load(VideoSource::Local(mkv.clone()));
+                    } else {
+                        let _ = vp.seek_exact(2.0);
+                    }
                 }
                 view.player_state.wake_hud();
                 view.player_state.stats_open = true;
@@ -249,9 +267,13 @@ impl CaptureDriver {
             return;
         }
         if spec.needs_video {
-            let keep_hud_awake = !spec.name.starts_with("08-player-hud-hidden")
-                && !spec.name.starts_with("08b-player-eof");
+            let is_eof_shot = spec.name.starts_with("08b-player-eof");
+            let keep_hud_awake = !spec.name.starts_with("08-player-hud-hidden") && !is_eof_shot;
             let ready = self.root.update(cx, |v, _| {
+                if !is_eof_shot {
+                    v.player_state.eof_state = None;
+                    v.player_state.eof_handled = false;
+                }
                 if keep_hud_awake {
                     v.player_state.wake_hud();
                 } else if spec.name.starts_with("08-player-hud-hidden") {
@@ -259,11 +281,15 @@ impl CaptureDriver {
                 }
                 let mut vp = v.video_player.borrow_mut();
                 let _ = vp.poll();
-                if vp.state.ended && !spec.name.starts_with("08b-player-eof") {
+                if vp.state.ended && !is_eof_shot {
+                    vp.state.ended = false;
                     let _ = vp.load(VideoSource::Local(self.probe_mkv.clone()));
                     return false;
                 }
-                vp.state.frames >= 4 && !vp.state.seeking && vp.state.position.unwrap_or(0.0) >= 0.3
+                vp.state.frames >= 4
+                    && !vp.state.seeking
+                    && (is_eof_shot || (vp.state.loaded && !vp.state.ended))
+                    && vp.state.position.unwrap_or(0.0) >= 0.3
             });
             if !ready && self.settle_frames < 120 {
                 self.settle_frames += 1;
