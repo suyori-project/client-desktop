@@ -35,7 +35,8 @@ pub(crate) enum TracksTab {
 pub(crate) fn render_settings_popover(
     speed_buttons: Vec<AnyElement>,
     auto_next_row: AnyElement,
-    auto_skip_row: AnyElement,
+    auto_skip_intro_row: AnyElement,
+    auto_skip_outro_row: AnyElement,
     sub_delay_row: AnyElement,
     ass_styling_row: AnyElement,
     deband_row: AnyElement,
@@ -45,7 +46,7 @@ pub(crate) fn render_settings_popover(
         .id("player-settings-popover")
         .absolute()
         .right(px(24.0))
-        .bottom(px(88.0))
+        .bottom(px(116.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(292.0))
         .p(px(14.0))
@@ -57,7 +58,16 @@ pub(crate) fn render_settings_popover(
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(
+        .child({
+            let mut row1 = Vec::new();
+            let mut row2 = Vec::new();
+            for (idx, btn) in speed_buttons.into_iter().enumerate() {
+                if idx < 3 {
+                    row1.push(btn);
+                } else {
+                    row2.push(btn);
+                }
+            }
             div()
                 .flex()
                 .flex_col()
@@ -69,17 +79,15 @@ pub(crate) fn render_settings_popover(
                         .text_color(THEME.text_secondary)
                         .child("Playback speed"),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(4.0))
-                        .children(speed_buttons),
-                ),
-        )
+                .child(div().w_full().flex().gap(px(6.0)).children(row1))
+                .when(!row2.is_empty(), |d| {
+                    d.child(div().w_full().flex().gap(px(6.0)).children(row2))
+                })
+        })
         .child(div().w_full().h(px(1.0)).bg(THEME.border_subtle))
         .child(auto_next_row)
-        .child(auto_skip_row)
+        .child(auto_skip_intro_row)
+        .child(auto_skip_outro_row)
         .child(sub_delay_row)
         .child(ass_styling_row)
         .child(deband_row)
@@ -144,7 +152,7 @@ pub(crate) fn render_tracks_popover(
         .id("player-tracks-popover")
         .absolute()
         .right(px(68.0))
-        .bottom(px(88.0))
+        .bottom(px(116.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(300.0))
         .max_h(px(360.0))
@@ -238,12 +246,40 @@ pub(crate) fn track_option_row(
         })
 }
 
+/// Map common ISO 639-1 / ISO 639-2 language codes to plain-language display names.
+pub(crate) fn language_display_name(code: &str) -> Option<&'static str> {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "en" | "eng" => Some("English"),
+        "ja" | "jpn" => Some("Japanese"),
+        "es" | "spa" => Some("Spanish"),
+        "fr" | "fra" | "fre" => Some("French"),
+        "de" | "deu" | "ger" => Some("German"),
+        "pt" | "por" => Some("Portuguese"),
+        "it" | "ita" => Some("Italian"),
+        "ko" | "kor" => Some("Korean"),
+        "zh" | "zho" | "chi" => Some("Chinese"),
+        "ru" | "rus" => Some("Russian"),
+        "ar" | "ara" => Some("Arabic"),
+        "tr" | "tur" => Some("Turkish"),
+        _ => None,
+    }
+}
+
 /// Format a human-readable track label from a `libmpv` track descriptor.
 pub(crate) fn format_track_label(track: &MpvTrack) -> (String, String) {
-    let base = if !track.title.is_empty() {
-        track.title.clone()
-    } else if !track.lang.is_empty() {
-        track.lang.to_uppercase()
+    let lang_label = if track.lang.trim().is_empty() {
+        None
+    } else {
+        Some(
+            language_display_name(&track.lang)
+                .map(str::to_owned)
+                .unwrap_or_else(|| track.lang.trim().to_uppercase()),
+        )
+    };
+    let base = if !track.title.trim().is_empty() {
+        track.title.trim().to_owned()
+    } else if let Some(lang) = lang_label.clone() {
+        lang
     } else {
         match track.kind {
             MpvTrackKind::Audio => format!("Audio Track {}", track.id),
@@ -252,8 +288,11 @@ pub(crate) fn format_track_label(track: &MpvTrack) -> (String, String) {
         }
     };
     let mut meta_parts = Vec::new();
-    if !track.lang.is_empty() && !base.eq_ignore_ascii_case(&track.lang) {
-        meta_parts.push(track.lang.to_uppercase());
+    if let Some(lang) = lang_label
+        && !base.eq_ignore_ascii_case(&lang)
+        && !base.eq_ignore_ascii_case(track.lang.trim())
+    {
+        meta_parts.push(lang);
     }
     if !track.codec.is_empty() {
         meta_parts.push(track.codec.to_uppercase());
@@ -277,7 +316,7 @@ pub(crate) fn render_watch_together_popover(
         .id("player-wt-popover")
         .absolute()
         .right(px(112.0))
-        .bottom(px(88.0))
+        .bottom(px(116.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(px(292.0))
         .p(px(14.0))

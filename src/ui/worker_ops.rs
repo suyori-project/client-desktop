@@ -22,6 +22,114 @@ impl AccountWorker {
         send: &impl Fn(WorkerReply),
     ) -> Result<Option<WorkerReply>, DesktopError> {
         match req {
+            WorkerRequest::Search { query, domain, seq } => {
+                self.refresh().await?;
+                let resp = self
+                    .api
+                    .search_media(query, domain, 48, String::new())
+                    .await?;
+                Ok(Some(WorkerReply::SearchResults { resp, seq }))
+            }
+            WorkerRequest::GetMedia { media_id, seq } => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let details = self.api.get_media(media_id.clone()).await?;
+                Ok(Some(WorkerReply::MediaDetails {
+                    profile_id,
+                    media_id,
+                    details: Box::new(details),
+                    seq,
+                }))
+            }
+            WorkerRequest::GetAiringSchedule {
+                start,
+                end,
+                domain,
+                cache_key,
+                seq,
+            } => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let resp = self.api.get_airing_schedule(start, end, domain).await?;
+                Ok(Some(WorkerReply::AiringSchedule {
+                    profile_id,
+                    cache_key,
+                    resp,
+                    seq,
+                }))
+            }
+            WorkerRequest::ListLibrary {
+                domain,
+                statuses,
+                seq,
+            } => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let resp = self
+                    .api
+                    .list_library_entries(domain, statuses, 120, String::new())
+                    .await?;
+                Ok(Some(WorkerReply::LibraryEntries {
+                    profile_id,
+                    resp,
+                    seq,
+                }))
+            }
+            WorkerRequest::EditLibrary(input) => {
+                self.refresh().await?;
+                let entry = self.api.edit_library_entry(input).await?;
+                Ok(Some(WorkerReply::LibraryUpdated(Box::new(entry))))
+            }
+            WorkerRequest::DeleteLibrary(media_id) => {
+                self.refresh().await?;
+                self.api.delete_library_entry(&media_id).await?;
+                Ok(Some(WorkerReply::LibraryDeleted(media_id)))
+            }
+            WorkerRequest::MarkEpisodeWatched {
+                media_id,
+                episode_id,
+                watched,
+            } => {
+                self.refresh().await?;
+                let entry = self
+                    .api
+                    .mark_episode_watched(media_id, episode_id, watched)
+                    .await?;
+                Ok(Some(WorkerReply::LibraryUpdated(Box::new(entry))))
+            }
+            WorkerRequest::ListConflicts => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                Ok(Some(WorkerReply::Conflicts {
+                    profile_id,
+                    conflicts: self.api.list_sync_conflicts().await?,
+                }))
+            }
+            WorkerRequest::ResolveConflict {
+                conflict_id,
+                policy,
+            } => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let entry = self.api.resolve_sync_conflict(conflict_id, policy).await?;
+                send(WorkerReply::LibraryUpdated(Box::new(entry)));
+                Ok(Some(WorkerReply::Conflicts {
+                    profile_id,
+                    conflicts: self.api.list_sync_conflicts().await?,
+                }))
+            }
+            WorkerRequest::TriggerSync => {
+                self.refresh().await?;
+                let profile_id = self.api.active_profile_id().unwrap_or_default().to_owned();
+                let summary = self.api.trigger_library_sync().await?;
+                if let Ok(conflicts) = self.api.list_sync_conflicts().await {
+                    send(WorkerReply::Conflicts {
+                        profile_id,
+                        conflicts,
+                    });
+                }
+                Ok(Some(WorkerReply::SyncCompleted(summary)))
+            }
             WorkerRequest::ListPlaybackOptions {
                 media_id,
                 episode_id,

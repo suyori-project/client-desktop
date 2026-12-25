@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod cinema_player;
+pub(crate) mod eof_overlay;
 pub(crate) mod hud_controls;
 pub(crate) mod popovers;
 pub(crate) mod stats_overlay;

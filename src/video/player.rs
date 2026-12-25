@@ -99,6 +99,7 @@ impl VideoPlayer {
 
     /// Queue or immediately start playing `source`.
     pub(crate) fn load(&mut self, source: VideoSource) -> Result<(), DesktopError> {
+        self.state.ended = false;
         if self.bridge.is_some() {
             self.load_now(source)
         } else {
@@ -206,9 +207,10 @@ impl VideoPlayer {
             .command(&["set", "volume", &format!("{clamped:.0}")])
     }
 
-    /// Toggle audio mute.
-    pub(crate) fn toggle_mute(&self) -> Result<(), DesktopError> {
-        self.mpv.command(&["cycle", "mute"])
+    /// Explicitly set audio mute state (`true` = muted, `false` = unmuted).
+    pub(crate) fn set_muted(&self, muted: bool) -> Result<(), DesktopError> {
+        self.mpv
+            .command(&["set", "mute", if muted { "yes" } else { "no" }])
     }
 
     /// Seek to an exact absolute timestamp in seconds.
@@ -230,6 +232,7 @@ impl VideoPlayer {
 
     /// Stop active playback cleanly and clear any custom HTTP headers or font directories.
     pub(crate) fn stop(&mut self) -> Result<(), DesktopError> {
+        self.state.ended = false;
         self.pending_external_subtitles.clear();
         self.pending_continuation = None;
         self.font_dir = None;

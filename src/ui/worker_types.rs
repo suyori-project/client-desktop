@@ -124,6 +124,10 @@ pub(crate) enum WorkerRequest {
     },
     LeaveRoom,
     RetryQueue,
+    Shutdown {
+        final_sample: Option<PlaybackProgress>,
+        logout: bool,
+    },
 }
 
 /// Reply delivered from the background API worker back to GPUI.

@@ -19,6 +19,7 @@ anyhow = "1"
 async-channel = "2"
 dirs = "5"
 gpui = { package = "bite-gpui", version = "1.25.203", default-features = false, features = ["platform", "test-support"] }
+getrandom = "0.3"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
@@ -35,7 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 smallvec = "1"
-suyori-client-core = { version = "0.1.0", git = "https://github.com/suyori-project/client-core", rev = "50dedb0d9fbd6d475fefc1031f7dbbc75e843fca" }
+suyori-client-core = { version = "0.1.0", git = "https://github.com/suyori-project/client-core", rev = "d70ca9d0f2e4df821042901a43cd66eefe2d5cb2" }
 suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "e7c42876aa38ca6583b03836f752f16bc0d8e273" }
 tempfile = "3"
 thiserror = "2"

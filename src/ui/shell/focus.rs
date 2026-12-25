@@ -98,7 +98,7 @@ impl RootView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::player::cinema_player::{PlayerHotkey, map_player_hotkey};
+    use crate::ui::shell::keyboard::{PlayerHotkey, map_player_hotkey};
     use gpui::{KeyDownEvent, Keystroke, Modifiers};
 
     #[test]

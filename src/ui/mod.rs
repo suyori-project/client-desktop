@@ -11,12 +11,15 @@ pub(crate) mod image_cache;
 pub(crate) mod player;
 pub(crate) mod probe_view;
 pub(crate) mod progress;
+pub(crate) mod session_store;
 pub(crate) mod shell;
 pub(crate) mod stability;
 pub(crate) mod theme;
 pub(crate) mod views;
 pub(crate) mod worker;
 pub(crate) mod worker_ops;
+#[cfg(test)]
+mod worker_tests;
 pub(crate) mod worker_types;
 
 use std::cell::RefCell;
@@ -73,8 +76,8 @@ pub fn run(settings: Settings) -> Result<(), DesktopError> {
                 ..Default::default()
             };
             let err_inner = err_slot.clone();
-            let opened = cx.open_window(options, move |_, cx| {
-                cx.new(|cx| match RootView::new(settings, cx) {
+            let opened = cx.open_window(options, move |window, cx| {
+                let root = cx.new(|cx| match RootView::new(settings, cx) {
                     Ok(view) => view,
                     Err(err) => {
                         *err_inner.borrow_mut() = Some(err);
@@ -83,7 +86,23 @@ pub fn run(settings: Settings) -> Result<(), DesktopError> {
                         // requires a valid instance only if `VideoPlayer::new` failed.
                         std::process::exit(1);
                     }
+                });
+                let close_weak = root.downgrade();
+                window.on_window_should_close(cx, move |_window, cx| {
+                    if let Some(ent) = close_weak.upgrade() {
+                        ent.update(cx, |view, cx| view.shutdown_for_close(cx));
+                    }
+                    true
+                });
+                let quit_weak = root.downgrade();
+                cx.on_app_quit(move |cx| {
+                    if let Some(ent) = quit_weak.upgrade() {
+                        ent.update(cx, |view, cx| view.shutdown_for_close(cx));
+                    }
+                    async {}
                 })
+                .detach();
+                root
             });
             if let Err(err) = opened {
                 *err_slot.borrow_mut() = Some(DesktopError::Compositor(err.to_string()));

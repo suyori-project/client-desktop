@@ -26,6 +26,9 @@ use crate::ui::config::DesktopConfig;
 use crate::ui::image_cache::ImageCache;
 use crate::ui::player::cinema_player::CinemaPlayerState;
 use crate::ui::player::stream_selector::StreamSelectorState;
+use crate::ui::session_store::{
+    DesktopSessionStore, default_sessions_dir, generate_session_key, session_key_url,
+};
 use crate::ui::stability::{
     ARTWORK_FADE_DURATION, DeferredLoad, HERO_CROSSFADE_DURATION, MODAL_FADE_DURATION,
     ProfileCacheStore, SKELETON_SUPPRESS_DELAY, ScrollRouteKey, prefers_reduced_motion,
@@ -37,7 +40,7 @@ use crate::ui::views::detail::title_details::TitleDetailState;
 use crate::ui::views::discover_view::DiscoverFilters;
 use crate::ui::views::library_view::LibraryState;
 use crate::ui::views::settings_modal::SettingsTab;
-use crate::ui::worker::{WorkerConnection, WorkerRequest};
+use crate::ui::worker::{WORKER_SHUTDOWN_TIMEOUT, WorkerConnection, WorkerRequest};
 use crate::video::VideoPlayer;
 
 /// Top-level route state machine (Title Details and Cinema Player remain strictly separated).
@@ -63,6 +66,7 @@ pub(crate) struct RootView {
     pub(super) runtime: Runtime,
     pub(super) wake_tx: async_channel::Sender<()>,
     pub(super) worker: Option<WorkerConnection>,
+    pub(super) connect_gen: u64,
     pub(super) image_cache: ImageCache,
     pub(super) route: Route,
     pub(super) previous_browse: NavDestination,
@@ -149,9 +153,6 @@ impl RootView {
             TextFieldState::new(settings.server_url.clone(), "https://suyori.example.com");
         server_field.focused = true;
         let auto_connect = !settings.server_url.trim().is_empty();
-        let worker = auto_connect.then(|| {
-            WorkerConnection::connect(runtime.handle(), settings.clone(), wake_tx.clone())
-        });
 
         // Event-driven wakeup task for worker replies & decoded artwork (zero idle polling).
         cx.spawn(async move |this, cx| {
@@ -187,11 +188,12 @@ impl RootView {
             .detach();
         }
 
-        Ok(Self {
+        let mut view = Self {
             settings,
             runtime,
             wake_tx,
-            worker,
+            worker: None,
+            connect_gen: 0,
             image_cache,
             route: Route::Auth,
             previous_browse: NavDestination::Home,
@@ -232,7 +234,110 @@ impl RootView {
             video_player: Rc::new(RefCell::new(video_player)),
             paint_error: Rc::new(RefCell::new(None)),
             toast: None,
+        };
+        if auto_connect {
+            view.start_worker_for_server(cx);
+        }
+        Ok(view)
+    }
+
+    /// Resolve OS keyring (with `0600` local fallback) and connect a fresh API worker.
+    pub(crate) fn start_worker_for_server(&mut self, cx: &mut Context<Self>) {
+        self.connect_gen = self.connect_gen.wrapping_add(1);
+        let generation = self.connect_gen;
+        let settings = self.settings.clone();
+        let server_url = settings.server_url.clone();
+        let key_url = session_key_url(&server_url);
+        let wake_tx = self.wake_tx.clone();
+        let read_task = cx.read_credentials(&key_url);
+
+        cx.spawn(async move |this, cx| {
+            let timeout = Duration::from_millis(1500);
+            let existing = race_with_timeout(read_task, timeout, cx).await;
+            let keyring_key = match existing {
+                Some(Ok(Some((_, bytes)))) if bytes.len() == 32 => {
+                    let mut arr = suyori_client_core::native::Zeroizing::new([0_u8; 32]);
+                    arr.copy_from_slice(&bytes);
+                    Some(arr)
+                }
+                Some(Ok(None)) => {
+                    if let Ok(fresh) = generate_session_key() {
+                        let write_task = cx
+                            .update(|cx| cx.write_credentials(&key_url, "suyori-session", &*fresh));
+                        if matches!(
+                            race_with_timeout(write_task, timeout, cx).await,
+                            Some(Ok(()))
+                        ) {
+                            Some(fresh)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+
+            let store = DesktopSessionStore::open(default_sessions_dir(), &server_url, keyring_key);
+            let _ = this.update(cx, |view, cx| {
+                if view.connect_gen != generation {
+                    return;
+                }
+                let conn =
+                    WorkerConnection::connect(view.runtime.handle(), settings, store, wake_tx);
+                view.worker = Some(conn);
+                cx.notify();
+            });
         })
+        .detach();
+    }
+
+    /// Capture active playback progress, stop `libmpv`, and cleanly release the server
+    /// playback session within `2.5s` without logging out persisted OIDC tokens.
+    pub(crate) fn shutdown_for_close(&mut self, cx: &mut Context<Self>) {
+        self.connect_gen = self.connect_gen.wrapping_add(1);
+        let final_sample = self.stop_local_video_for_teardown();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.shutdown(
+                self.runtime.handle(),
+                final_sample,
+                false,
+                WORKER_SHUTDOWN_TIMEOUT,
+            );
+        }
+        let _ = cx;
+    }
+
+    pub(crate) fn stop_local_video_for_teardown(&mut self) -> Option<crate::app::PlaybackProgress> {
+        let had_session = self.player_state.session.take().is_some();
+        let mut vp = self.video_player.borrow_mut();
+        let sample = if had_session {
+            vp.state.progress().or_else(|| {
+                let pos = vp.state.position?;
+                let dur = vp.state.duration.unwrap_or(0.0);
+                Some(crate::app::PlaybackProgress {
+                    position_seconds: pos,
+                    duration_seconds: dur,
+                    paused: true,
+                })
+            })
+        } else {
+            None
+        };
+        let _ = vp.stop();
+        vp.shutdown();
+        sample
+    }
+
+    /// Seed Cinema Player auto-skip toggles from the active profile's `PlaybackPreferences`.
+    pub(crate) fn sync_playback_preferences_from_profile(&mut self) {
+        let prefs = self
+            .active_profile()
+            .and_then(|p| p.playback_preferences.as_option())
+            .cloned();
+        self.player_state
+            .seed_auto_skip_from_preferences(prefs.as_ref());
     }
 
     pub(crate) fn show_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -260,19 +365,14 @@ impl RootView {
             return;
         }
         if let Some(old) = self.worker.take() {
-            old.close();
+            let _ = old.shutdown(self.runtime.handle(), None, false, WORKER_SHUTDOWN_TIMEOUT);
         }
         self.blur_all_fields();
         self.settings.server_url = url.clone();
         DesktopConfig::save_server_url(&url);
         self.auth_busy = true;
         self.auth_error = None;
-        let conn = WorkerConnection::connect(
-            self.runtime.handle(),
-            self.settings.clone(),
-            self.wake_tx.clone(),
-        );
-        self.worker = Some(conn);
+        self.start_worker_for_server(cx);
         cx.notify();
     }
 
@@ -342,6 +442,7 @@ impl RootView {
     pub(crate) fn switch_active_profile(&mut self, profile_id: String, cx: &mut Context<Self>) {
         self.save_current_scroll();
         self.active_profile_id = Some(profile_id.clone());
+        self.sync_playback_preferences_from_profile();
         self.avatar_popover_open = false;
         self.shelves_error = None;
         self.detail.open_popover = None;
@@ -561,7 +662,12 @@ impl Render for RootView {
             .flex_col()
             .on_key_down(cx.listener(Self::handle_key_down));
         if self.route != Route::Player {
-            root = root.child(window_titlebar("Suyori"));
+            let close_entity = cx.entity().downgrade();
+            root = root.child(window_titlebar("Suyori", move |_, cx| {
+                if let Some(ent) = close_entity.upgrade() {
+                    ent.update(cx, |view, cx| view.shutdown_for_close(cx));
+                }
+            }));
         }
         root = root.child(body);
         if self.library.conflicts_drawer_open && !self.library.conflicts.is_empty() {
@@ -590,4 +696,39 @@ impl Render for RootView {
 
         root
     }
+}
+
+impl Drop for RootView {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let sample = self.stop_local_video_for_teardown();
+            let _ = worker.shutdown(
+                self.runtime.handle(),
+                sample,
+                false,
+                WORKER_SHUTDOWN_TIMEOUT,
+            );
+        }
+    }
+}
+
+async fn race_with_timeout<T: Send + 'static>(
+    task: gpui::Task<T>,
+    timeout: Duration,
+    cx: &gpui::AsyncApp,
+) -> Option<T> {
+    let (tx, rx) = async_channel::bounded(1);
+    let tx_val = tx.clone();
+    cx.background_spawn(async move {
+        let _ = tx_val.send(Some(task.await)).await;
+    })
+    .detach();
+    let timer_exec = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            timer_exec.timer(timeout).await;
+            let _ = tx.send(None).await;
+        })
+        .detach();
+    rx.recv().await.ok().flatten()
 }

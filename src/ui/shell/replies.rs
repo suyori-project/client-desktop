@@ -109,6 +109,7 @@ impl RootView {
                     // Auto-skip profile picker for single-profile accounts!
                     let id = profiles[0].profile_id.clone();
                     self.active_profile_id = Some(id.clone());
+                    self.sync_playback_preferences_from_profile();
                     self.route = Route::Browse(NavDestination::Home);
                     let seq = self.shelves_load.begin(Instant::now());
                     self.schedule_skeleton_reveal(cx);
@@ -117,6 +118,7 @@ impl RootView {
                         seq,
                     });
                 } else {
+                    self.sync_playback_preferences_from_profile();
                     self.auth_stage = AuthStage::ProfilePicker { profiles };
                 }
             }
@@ -366,6 +368,7 @@ impl RootView {
             WorkerReply::ProfilesUpdated { profiles, trackers } => {
                 self.profiles = profiles;
                 self.available_trackers = trackers;
+                self.sync_playback_preferences_from_profile();
             }
             WorkerReply::RoomUpdated(room) => {
                 self.player_state.active_room = room;

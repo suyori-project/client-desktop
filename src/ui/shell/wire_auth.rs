@@ -11,9 +11,10 @@ use super::nav_rail::{NavDestination, profile_avatar_button, rail_nav_item, rend
 use super::root_view::{RootView, Route};
 use crate::ui::components::action_pill::{primary_pill, secondary_pill};
 use crate::ui::icons::{IconName, icon};
+use crate::ui::session_store::session_key_url;
 use crate::ui::theme::{RADIUS_FULL, RADIUS_LG, RADIUS_MD, THEME, shadow_popover};
 use crate::ui::views::library_view::LibraryState;
-use crate::ui::worker::WorkerRequest;
+use crate::ui::worker::{WORKER_SHUTDOWN_TIMEOUT, WorkerRequest};
 
 impl RootView {
     pub(super) fn render_auth_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -58,10 +59,11 @@ impl RootView {
             .w_full()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.blur_all_fields();
-                if matches!(this.auth_stage, AuthStage::AwaitingBrowser { .. })
-                    && let Some(old) = this.worker.take()
-                {
-                    old.close();
+                if matches!(this.auth_stage, AuthStage::AwaitingBrowser { .. }) {
+                    this.connect_gen = this.connect_gen.wrapping_add(1);
+                    if let Some(old) = this.worker.take() {
+                        old.abort_now();
+                    }
                 }
                 this.auth_stage = AuthStage::ServerAddress;
                 this.auth_busy = false;
@@ -352,15 +354,47 @@ impl RootView {
     }
 
     pub(crate) fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.connect_gen = self.connect_gen.wrapping_add(1);
+        let final_sample = if self.player_state.session.take().is_some() {
+            let mut vp = self.video_player.borrow_mut();
+            let sample = vp.state.progress().or_else(|| {
+                let pos = vp.state.position?;
+                let dur = vp.state.duration.unwrap_or(0.0);
+                Some(crate::app::PlaybackProgress {
+                    position_seconds: pos,
+                    duration_seconds: dur,
+                    paused: true,
+                })
+            });
+            let _ = vp.stop();
+            sample
+        } else {
+            let _ = self.video_player.borrow_mut().stop();
+            None
+        };
         if let Some(conn) = self.worker.take() {
-            conn.close();
+            let _ = conn.shutdown(
+                self.runtime.handle(),
+                final_sample,
+                true,
+                WORKER_SHUTDOWN_TIMEOUT,
+            );
         }
+        let key_url = session_key_url(&self.settings.server_url);
+        cx.delete_credentials(&key_url).detach();
+
+        self.player_state.reset_for_episode();
+        self.player_state.open_popover = None;
+        self.player_state.stats_open = false;
+        self.player_state.recovery_error = None;
+        self.selector.open = false;
         self.profiles.clear();
         self.available_trackers.clear();
         self.active_profile_id = None;
         self.profile_caches.clear();
         self.scroll_handles.clear();
         self.shelves_by_placement.clear();
+        self.last_positions.clear();
         self.shelves_load.cancel();
         self.search_load.cancel();
         self.detail.load.cancel();
