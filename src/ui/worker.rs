@@ -17,6 +17,7 @@ use tokio::sync::mpsc as inbox;
 use tokio::task::JoinHandle;
 
 use super::Settings;
+use super::config::resolve_effective_oidc_port;
 use super::progress::Progress;
 pub(crate) use super::worker_types::{WorkerReply, WorkerRequest};
 use super::worker_types::{
@@ -78,6 +79,7 @@ pub(super) struct AccountWorker {
     pub(super) api: Controller,
     pub(super) progress: Progress,
     pub(super) ca_file: Option<PathBuf>,
+    pub(super) oidc_loopback_port: Option<u16>,
 }
 
 async fn worker_loop(
@@ -97,6 +99,7 @@ async fn worker_loop(
         api: Controller::new(settings.client_id, client),
         progress: Progress::new(server, settings.queue_file),
         ca_file,
+        oidc_loopback_port: settings.oidc_loopback_port,
     };
     let providers = worker.api.list_auth_providers().await?;
     send(WorkerReply::Providers(providers));
@@ -166,7 +169,28 @@ impl AccountWorker {
     ) -> Result<Option<WorkerReply>, DesktopError> {
         match req {
             WorkerRequest::Login(provider) => {
-                let listener = LoopbackCallbackListener::bind().await?;
+                let port = match resolve_effective_oidc_port(self.oidc_loopback_port) {
+                    Ok(port) => port,
+                    Err(DesktopError::Auth(message)) => {
+                        return Ok(Some(WorkerReply::Error {
+                            context: "auth",
+                            message,
+                            seq: 0,
+                        }));
+                    }
+                    Err(err) => return Err(err),
+                };
+                let listener = match LoopbackCallbackListener::bind_port(port).await {
+                    Ok(listener) => listener,
+                    Err(DesktopError::Auth(message)) => {
+                        return Ok(Some(WorkerReply::Error {
+                            context: "auth",
+                            message,
+                            seq: 0,
+                        }));
+                    }
+                    Err(err) => return Err(err),
+                };
                 let link = self
                     .session
                     .begin_login(&provider, &listener.redirect_uri())
@@ -383,6 +407,7 @@ mod tests {
             api: Controller::new("desktop-test", client),
             progress: Progress::new("https://suyori.example.test".to_owned(), None),
             ca_file: None,
+            oidc_loopback_port: None,
         };
         // Unauthenticated worker fails refresh closed.
         assert!(worker.refresh().await.is_err());

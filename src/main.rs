@@ -34,6 +34,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Mode, &'static str> {
         client_id: "suyori-desktop".to_owned(),
         ca_file: None,
         queue_file: None,
+        oidc_loopback_port: None,
     };
     let args: Vec<_> = args.into_iter().collect();
     if let [flag] = args.as_slice() {

@@ -327,6 +327,7 @@ fn capture_gpui_screenshots() {
                     client_id: "suyori-desktop-capture".to_owned(),
                     ca_file: None,
                     queue_file: None,
+                    oidc_loopback_port: None,
                 };
                 let root = cx.new(|cx| {
                     let mut view = RootView::new(settings, cx).expect("RootView::new");
@@ -398,6 +399,7 @@ fn root_view_back_nav_scroll_restoration_and_out_of_order_stability() {
                     client_id: "suyori-desktop-stability".to_owned(),
                     ca_file: None,
                     queue_file: None,
+                    oidc_loopback_port: None,
                 };
                 let root = cx.new(|cx| {
                     let mut view = RootView::new(settings, cx).expect("RootView::new");

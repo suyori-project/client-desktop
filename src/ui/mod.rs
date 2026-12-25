@@ -48,6 +48,8 @@ pub struct Settings {
     pub ca_file: Option<std::path::PathBuf>,
     /// Optional per-user file for pending offline progress.
     pub queue_file: Option<std::path::PathBuf>,
+    /// Optional fixed unprivileged loopback port (`1024..=65535`) for OIDC callbacks.
+    pub oidc_loopback_port: Option<u16>,
 }
 
 /// Run the declarative GPUI desktop application on the main thread until the user closes it.
