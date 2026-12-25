@@ -122,10 +122,14 @@ impl RootView {
             .worker_threads(2)
             .enable_all()
             .build()?;
+        let saved_config = DesktopConfig::load();
         if settings.server_url.trim().is_empty()
-            && let Some(saved) = DesktopConfig::load().server_url
+            && let Some(saved) = saved_config.server_url
         {
             settings.server_url = saved;
+        }
+        if settings.oidc_loopback_port.is_none() {
+            settings.oidc_loopback_port = saved_config.oidc_loopback_port;
         }
 
         let mut video_player = VideoPlayer::new(None)?;

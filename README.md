@@ -33,6 +33,8 @@ cargo run --locked -- --server-url https://suyori.example.org
 
 You can also enter the HTTPS address when the window opens. Check the identity provider shown before opening your browser. Sign-in uses a temporary loopback address, and credentials stay in memory for the session.
 
+- Set `SUYORI_OIDC_LOOPBACK_PORT` (or `oidc_loopback_port` in `config.json`) to a port between `1024` and `65535` if your identity provider requires a fixed `http://127.0.0.1:<port>/callback` redirect URI.
+
 - `--ca-file PATH` selects a PEM bundle for a server and media endpoints using a private certificate authority. The Windows package uses the Windows trust store for media, so the media certificate must also be trusted by Windows.
 - `--queue-file PATH` keeps pending playback progress across restarts. Use a separate file for each account and server. The file contains viewing history, so keep it in a private directory.
 - `--capabilities` prints the client profile used to request playback. It does not open a window or test the runtime.

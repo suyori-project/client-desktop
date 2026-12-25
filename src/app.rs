@@ -14,7 +14,10 @@ pub use auth::{DeviceLoginPollOutcome, PendingOidcLogin};
 pub use discovery::PlaybackResolution;
 pub use library::{EpisodeProgressInput, LibraryUpdateOutcome};
 pub use library_ext::LibraryEditInput;
-pub use loopback::{LoopbackCallbackListener, LoopbackCallbackResult};
+pub use loopback::{
+    LoopbackCallbackListener, LoopbackCallbackResult, OIDC_LOOPBACK_PORT_ENV, parse_loopback_port,
+    resolve_loopback_port, validate_loopback_port,
+};
 pub use playback::{ActivePlaybackSession, PlaybackProgress, SkipSegmentTrigger};
 
 use crate::DesktopError;
