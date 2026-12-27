@@ -2,7 +2,9 @@
 all-features = false
 
 [advisories]
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Transitive zbus 5.19.0 via bite-gp-linux (accesskit_unix/ashpd/oo7) has no 5.x upstream fix; suyori-desktop is a user-session UI client rather than a system D-Bus service. zbus 6.x is updated to 6.9.0." },
+]
 
 [licenses]
 allow = [

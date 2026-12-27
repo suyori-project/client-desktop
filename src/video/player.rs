@@ -18,7 +18,7 @@ use super::linux_bridge::{LinuxBridge, LinuxFrame};
 use super::mpv_client::MpvClient;
 #[cfg(target_os = "linux")]
 use super::probe_renderer::ProbeRendererMetrics;
-use super::state::{MpvState, validate_relay_media_url};
+use super::state::{MpvState, format_mpv_alang, validate_relay_media_url};
 #[cfg(target_os = "windows")]
 use super::windows_d3d11::WindowsBridge;
 use crate::DesktopError;
@@ -36,6 +36,7 @@ pub(crate) enum VideoSource {
         external_subtitles: Vec<String>,
         font_dir: Option<Arc<TempDir>>,
         continuation: Option<PlaybackContinuation>,
+        alang: Option<String>,
     },
 }
 
@@ -238,6 +239,8 @@ impl VideoPlayer {
         self.font_dir = None;
         let _ = self.mpv.set_sub_fonts_dir(None);
         self.mpv.command(&["stop"])?;
+        self.mpv.set_property("alang", "")?;
+        self.mpv.set_property("aid", "auto")?;
         self.mpv.command(&["set", "http-header-fields", ""])
     }
 
@@ -310,6 +313,7 @@ impl VideoPlayer {
                 self.pending_continuation = None;
                 self.font_dir = None;
                 let _ = self.mpv.set_sub_fonts_dir(None);
+                self.mpv.set_property("alang", "")?;
                 self.mpv.load_local(&path, &mut self.state)
             }
             VideoSource::Stream {
@@ -319,6 +323,7 @@ impl VideoPlayer {
                 external_subtitles,
                 font_dir,
                 continuation,
+                alang,
             } => {
                 let effective_start = start_seconds.or_else(|| {
                     continuation
@@ -330,8 +335,11 @@ impl VideoPlayer {
                     .into_iter()
                     .map(|url| validate_relay_media_url(&server_origin, &url))
                     .collect::<Result<Vec<_>, _>>()?;
+                let effective_alang =
+                    effective_stream_alang(continuation.as_ref(), alang.as_deref());
                 self.mpv
                     .set_sub_fonts_dir(font_dir.as_deref().map(TempDir::path))?;
+                self.mpv.set_property("alang", &effective_alang)?;
                 self.mpv
                     .load_stream(&server_origin, &stream, effective_start, &mut self.state)?;
                 self.font_dir = font_dir;
@@ -437,5 +445,63 @@ impl VideoPlayer {
 impl Drop for VideoPlayer {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Resolve the `alang` value applied to `libmpv` before `loadfile`.
+///
+/// Prioritizes an explicit failover/version-switch `continuation.audio_language`
+/// ahead of profile preferences while deduplicating tags, or returns `""` to clear
+/// stale preferences when neither is set.
+fn effective_stream_alang(
+    continuation: Option<&PlaybackContinuation>,
+    profile_alang: Option<&str>,
+) -> String {
+    let cont_alang = continuation
+        .and_then(|c| c.audio_language.as_deref())
+        .and_then(|lang| format_mpv_alang(&[lang.to_owned()], false, false));
+    match (cont_alang, profile_alang.filter(|s| !s.is_empty())) {
+        (Some(cont), Some(pref)) => {
+            let mut out: Vec<&str> = cont.split(',').collect();
+            for tag in pref.split(',') {
+                if !tag.is_empty() && !out.contains(&tag) {
+                    out.push(tag);
+                }
+            }
+            out.join(",")
+        }
+        (Some(cont), None) => cont,
+        (None, Some(pref)) => pref.to_owned(),
+        (None, None) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_stream_alang_respects_continuation_and_clears_when_empty() {
+        assert_eq!(effective_stream_alang(None, None), "");
+        assert_eq!(effective_stream_alang(None, Some("")), "");
+        assert_eq!(
+            effective_stream_alang(None, Some("ja,jpn,en,eng")),
+            "ja,jpn,en,eng"
+        );
+
+        let mut cont = PlaybackContinuation::default();
+        cont.record_tracks(Some("eng"), None, None);
+        assert_eq!(
+            effective_stream_alang(Some(&cont), Some("ja,jpn,en,eng")),
+            "eng,en,ja,jpn"
+        );
+        assert_eq!(effective_stream_alang(Some(&cont), None), "eng,en");
+
+        let mut cont_ja = PlaybackContinuation::default();
+        cont_ja.record_tracks(Some("ja"), None, None);
+        assert_eq!(
+            effective_stream_alang(Some(&cont_ja), Some("ja,jpn,en,eng")),
+            "ja,jpn,en,eng"
+        );
     }
 }

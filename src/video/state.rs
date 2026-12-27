@@ -317,7 +317,8 @@ impl MpvState {
         continuation
     }
 
-    /// Find a matching audio track ID by language tag (case-insensitive).
+    /// Find a matching audio track ID by language tag (case-insensitive,
+    /// normalizing ISO-639-1 and ISO-639-2 codes).
     pub(crate) fn find_matching_audio_track(&self, language: &str) -> Option<i64> {
         let wanted = language.trim();
         if wanted.is_empty() {
@@ -326,10 +327,16 @@ impl MpvState {
         self.tracks
             .iter()
             .find(|t| t.kind == MpvTrackKind::Audio && t.lang.eq_ignore_ascii_case(wanted))
+            .or_else(|| {
+                self.tracks
+                    .iter()
+                    .find(|t| t.kind == MpvTrackKind::Audio && language_tags_match(&t.lang, wanted))
+            })
             .map(|t| t.id)
     }
 
-    /// Find a matching subtitle track ID by language tag and/or title (case-insensitive).
+    /// Find a matching subtitle track ID by language tag and/or title (case-insensitive,
+    /// normalizing ISO-639-1 and ISO-639-2 codes).
     pub(crate) fn find_matching_subtitle_track(
         &self,
         language: Option<&str>,
@@ -341,7 +348,7 @@ impl MpvState {
             && let Some(track) = self.tracks.iter().find(|t| {
                 t.kind == MpvTrackKind::Subtitle
                     && t.title.eq_ignore_ascii_case(title)
-                    && wanted_lang.is_none_or(|lang| t.lang.eq_ignore_ascii_case(lang))
+                    && wanted_lang.is_none_or(|lang| language_tags_match(&t.lang, lang))
             })
         {
             return Some(track.id);
@@ -350,6 +357,11 @@ impl MpvState {
             self.tracks
                 .iter()
                 .find(|t| t.kind == MpvTrackKind::Subtitle && t.lang.eq_ignore_ascii_case(lang))
+                .or_else(|| {
+                    self.tracks.iter().find(|t| {
+                        t.kind == MpvTrackKind::Subtitle && language_tags_match(&t.lang, lang)
+                    })
+                })
                 .map(|t| t.id)
         })
     }
@@ -367,6 +379,148 @@ impl MpvState {
             deband: self.deband,
             ..Self::default()
         };
+    }
+}
+
+/// Common ISO-639-1 and ISO-639-2/T/B language code equivalence groups.
+///
+/// Each slice starts with the canonical ISO-639-1 two-letter tag followed by its
+/// ISO-639-2 terminological and bibliographic tags so `libmpv` matches both HLS
+/// (`LANGUAGE="ja"`) and Matroska (`language=jpn`) track metadata.
+const ISO_639_EQUIVALENTS: &[&[&str]] = &[
+    &["ar", "ara"],
+    &["bg", "bul"],
+    &["cs", "ces", "cze"],
+    &["da", "dan"],
+    &["de", "deu", "ger"],
+    &["el", "ell", "gre"],
+    &["en", "eng"],
+    &["es", "spa"],
+    &["fa", "fas", "per"],
+    &["fi", "fin"],
+    &["fr", "fra", "fre"],
+    &["he", "heb"],
+    &["hi", "hin"],
+    &["hr", "hrv"],
+    &["hu", "hun"],
+    &["id", "ind"],
+    &["it", "ita"],
+    &["ja", "jpn"],
+    &["ko", "kor"],
+    &["ms", "msa", "may"],
+    &["nb", "nob"],
+    &["nl", "nld", "dut"],
+    &["no", "nor"],
+    &["pl", "pol"],
+    &["pt", "por"],
+    &["ro", "ron", "rum"],
+    &["ru", "rus"],
+    &["sk", "slk", "slo"],
+    &["sv", "swe"],
+    &["th", "tha"],
+    &["tr", "tur"],
+    &["uk", "ukr"],
+    &["vi", "vie"],
+    &["zh", "zho", "chi"],
+];
+
+fn iso_639_group(code: &str) -> Option<&'static [&'static str]> {
+    ISO_639_EQUIVALENTS
+        .iter()
+        .copied()
+        .find(|group| group.iter().any(|item| item.eq_ignore_ascii_case(code)))
+}
+
+fn canonical_language_code(tag: &str) -> Option<&str> {
+    let primary = tag.trim().split(['-', '_']).next()?.trim();
+    if primary.is_empty() {
+        return None;
+    }
+    iso_639_group(primary)
+        .and_then(|group| group.first().copied())
+        .or(Some(primary))
+}
+
+fn language_tags_match(track_lang: &str, wanted_lang: &str) -> bool {
+    let track = track_lang.trim();
+    let wanted = wanted_lang.trim();
+    if track.is_empty() || wanted.is_empty() {
+        return false;
+    }
+    if track.eq_ignore_ascii_case(wanted) {
+        return true;
+    }
+    match (
+        canonical_language_code(track),
+        canonical_language_code(wanted),
+    ) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    }
+}
+
+fn sanitize_language_tag(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if !(2..=35).contains(&trimmed.len()) {
+        return None;
+    }
+    if trimmed.starts_with('-')
+        || trimmed.ends_with('-')
+        || trimmed.contains("--")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+fn push_unique_tag(out: &mut Vec<String>, tag: &str) {
+    if !out.iter().any(|existing| existing == tag) {
+        out.push(tag.to_owned());
+    }
+}
+
+/// Format an ordered, ISO-639-expanded `libmpv` `alang` value from profile preferences.
+///
+/// Invalid, empty, or control-character entries are discarded. When the sanitized list
+/// is empty and `prefer_original_audio && is_anime`, defaults to Japanese (`"ja,jpn"`).
+pub(crate) fn format_mpv_alang(
+    preferred_languages: &[String],
+    prefer_original_audio: bool,
+    is_anime: bool,
+) -> Option<String> {
+    let mut cleaned: Vec<String> = preferred_languages
+        .iter()
+        .filter_map(|entry| sanitize_language_tag(entry))
+        .collect();
+    if cleaned.is_empty() && prefer_original_audio && is_anime {
+        cleaned.push("ja".to_owned());
+    }
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    let mut expanded = Vec::with_capacity(cleaned.len() * 2);
+    for tag in cleaned {
+        push_unique_tag(&mut expanded, &tag);
+        let primary = tag.split('-').next().unwrap_or(tag.as_str());
+        if let Some(group) = iso_639_group(primary) {
+            for &code in group {
+                push_unique_tag(&mut expanded, code);
+            }
+        } else if primary != tag {
+            push_unique_tag(&mut expanded, primary);
+        }
+    }
+    if expanded.is_empty() {
+        None
+    } else {
+        Some(expanded.join(","))
     }
 }
 
@@ -525,5 +679,206 @@ mod tests {
 
         state.seeking = true;
         assert!(state.timing().is_none());
+    }
+
+    #[test]
+    fn format_mpv_alang_expands_sanitizes_deduplicates_and_falls_back_for_anime() {
+        assert_eq!(
+            format_mpv_alang(&["ja".to_owned(), "en".to_owned()], false, false),
+            Some("ja,jpn,en,eng".to_owned())
+        );
+        assert_eq!(
+            format_mpv_alang(&["jpn".to_owned()], false, false),
+            Some("jpn,ja".to_owned())
+        );
+        assert_eq!(
+            format_mpv_alang(
+                &["de".to_owned(), "fr".to_owned(), "zh".to_owned()],
+                false,
+                false
+            ),
+            Some("de,deu,ger,fr,fra,fre,zh,zho,chi".to_owned())
+        );
+        assert_eq!(
+            format_mpv_alang(
+                &[
+                    "es".to_owned(),
+                    "pt".to_owned(),
+                    "ko".to_owned(),
+                    "it".to_owned(),
+                    "ru".to_owned(),
+                    "tr".to_owned(),
+                ],
+                false,
+                false
+            ),
+            Some("es,spa,pt,por,ko,kor,it,ita,ru,rus,tr,tur".to_owned())
+        );
+
+        // Anime fallback applies only when list is empty and `prefer_original_audio && is_anime`.
+        assert_eq!(format_mpv_alang(&[], true, true), Some("ja,jpn".to_owned()));
+        assert_eq!(format_mpv_alang(&[], true, false), None);
+        assert_eq!(format_mpv_alang(&[], false, true), None);
+        assert_eq!(
+            format_mpv_alang(&["en".to_owned()], true, true),
+            Some("en,eng".to_owned())
+        );
+
+        // Control characters, empty strings, commas, and malformed tags are rejected.
+        assert_eq!(
+            format_mpv_alang(
+                &[
+                    "".to_owned(),
+                    "   ".to_owned(),
+                    "ja\nset pause yes".to_owned(),
+                    "en\0bad".to_owned(),
+                    "\x1b[31mja".to_owned(),
+                    "ja,en".to_owned(),
+                    "../etc".to_owned(),
+                    "-ja".to_owned(),
+                    "a".to_owned(),
+                    "  FR  ".to_owned(),
+                ],
+                false,
+                false
+            ),
+            Some("fr,fra,fre".to_owned())
+        );
+        // All-invalid entries fall back cleanly to anime original audio when enabled.
+        assert_eq!(
+            format_mpv_alang(
+                &["  ".to_owned(), "ja\n".to_owned(), "\0".to_owned()],
+                true,
+                true
+            ),
+            Some("ja,jpn".to_owned())
+        );
+
+        // Deduplication preserves first-seen order across aliases and case variants.
+        assert_eq!(
+            format_mpv_alang(
+                &[
+                    "JA".to_owned(),
+                    "jpn".to_owned(),
+                    "en".to_owned(),
+                    "ENG".to_owned(),
+                    "ja".to_owned(),
+                    "ger".to_owned(),
+                    "de".to_owned(),
+                    "deu".to_owned(),
+                ],
+                false,
+                false
+            ),
+            Some("ja,jpn,en,eng,ger,de,deu".to_owned())
+        );
+
+        // BCP-47 region/script subtags retain exact tag first and expand base ISO-639 group.
+        assert_eq!(
+            format_mpv_alang(&["pt-BR".to_owned(), "zh-Hans".to_owned()], false, false),
+            Some("pt-br,pt,por,zh-hans,zh,zho,chi".to_owned())
+        );
+    }
+
+    #[test]
+    fn find_matching_audio_and_subtitle_tracks_normalize_iso_639_codes() {
+        let mkv_state = MpvState {
+            tracks: vec![
+                MpvTrack {
+                    id: 1,
+                    kind: MpvTrackKind::Audio,
+                    title: "Japanese".to_owned(),
+                    lang: "jpn".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: true,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 2,
+                    kind: MpvTrackKind::Audio,
+                    title: "English".to_owned(),
+                    lang: "eng".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 3,
+                    kind: MpvTrackKind::Audio,
+                    title: "German".to_owned(),
+                    lang: "ger".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 1,
+                    kind: MpvTrackKind::Subtitle,
+                    title: "English".to_owned(),
+                    lang: "eng".to_owned(),
+                    codec: "ass".to_owned(),
+                    selected: true,
+                    external: false,
+                },
+            ],
+            ..MpvState::default()
+        };
+        assert_eq!(mkv_state.find_matching_audio_track("ja"), Some(1));
+        assert_eq!(mkv_state.find_matching_audio_track("JPN"), Some(1));
+        assert_eq!(mkv_state.find_matching_audio_track("en"), Some(2));
+        assert_eq!(mkv_state.find_matching_audio_track("eng"), Some(2));
+        assert_eq!(mkv_state.find_matching_audio_track("de"), Some(3));
+        assert_eq!(mkv_state.find_matching_audio_track("deu"), Some(3));
+        assert_eq!(mkv_state.find_matching_audio_track("fr"), None);
+        assert_eq!(
+            mkv_state.find_matching_subtitle_track(Some("en"), None),
+            Some(1)
+        );
+
+        let hls_state = MpvState {
+            tracks: vec![
+                MpvTrack {
+                    id: 1,
+                    kind: MpvTrackKind::Audio,
+                    title: "Japanese".to_owned(),
+                    lang: "ja".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: true,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 2,
+                    kind: MpvTrackKind::Audio,
+                    title: "English".to_owned(),
+                    lang: "en".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 3,
+                    kind: MpvTrackKind::Audio,
+                    title: "Portuguese (PT)".to_owned(),
+                    lang: "pt-pt".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+                MpvTrack {
+                    id: 4,
+                    kind: MpvTrackKind::Audio,
+                    title: "Portuguese (BR)".to_owned(),
+                    lang: "pt-br".to_owned(),
+                    codec: "aac".to_owned(),
+                    selected: false,
+                    external: false,
+                },
+            ],
+            ..MpvState::default()
+        };
+        assert_eq!(hls_state.find_matching_audio_track("jpn"), Some(1));
+        assert_eq!(hls_state.find_matching_audio_track("eng"), Some(2));
+        assert_eq!(hls_state.find_matching_audio_track("pt-BR"), Some(4));
+        assert_eq!(hls_state.find_matching_audio_track("por"), Some(3));
     }
 }

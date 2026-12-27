@@ -192,6 +192,7 @@ pub(crate) fn verify_relay_stream(
             external_subtitles,
             font_dir,
             continuation,
+            alang: None,
         },
         ca,
     )

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use suyori_client_core::playback::PlaybackContinuation;
 use suyori_contracts::suyori::api::v1::PlaybackFailureReason;
+use suyori_contracts::suyori::common::v1::MediaDomain;
 use tempfile::TempDir;
 
 use super::playback_resume::actionable_resume_seconds;
@@ -16,7 +17,7 @@ use super::root_view::{RootView, Route};
 use crate::app::{ActivePlaybackSession, PlaybackProgress};
 use crate::ui::player::cinema_player::PlaybackEofState;
 use crate::ui::worker::WorkerRequest;
-use crate::video::VideoSource;
+use crate::video::{VideoSource, format_mpv_alang};
 
 impl RootView {
     pub(crate) fn exit_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -42,6 +43,7 @@ impl RootView {
             self.send(WorkerRequest::StopPlayback(sample));
         }
         self.blur_all_fields();
+        self.player_state.media_domain = None;
         self.player_state.reset_for_episode();
         self.player_state.open_popover = None;
         self.player_state.stats_open = false;
@@ -53,6 +55,57 @@ impl RootView {
             Route::Browse(self.previous_browse)
         };
         cx.notify();
+    }
+
+    /// Resolve the known [`MediaDomain`] for `media_id` from cached details, active launch state,
+    /// browse shelves, search results, or library items.
+    pub(crate) fn media_domain_for(&self, media_id: &str) -> Option<MediaDomain> {
+        if let Some(domain) = self
+            .cached_detail_for(media_id)
+            .and_then(|d| d.media.r#ref.domain.as_known())
+        {
+            return Some(domain);
+        }
+        if let Some((ref id, domain)) = self.player_state.media_domain
+            && id == media_id
+        {
+            return Some(domain);
+        }
+        if let Some(domain) = self
+            .shelves_by_placement
+            .values()
+            .flat_map(|shelves| shelves.iter().flat_map(|s| s.items.iter()))
+            .find(|m| m.r#ref.canonical_id == media_id)
+            .and_then(|m| m.r#ref.domain.as_known())
+        {
+            return Some(domain);
+        }
+        if let Some(domain) = self
+            .search_results
+            .iter()
+            .find(|m| m.r#ref.canonical_id == media_id)
+            .and_then(|m| m.r#ref.domain.as_known())
+        {
+            return Some(domain);
+        }
+        self.library
+            .items
+            .iter()
+            .find(|item| item.media.r#ref.canonical_id == media_id)
+            .and_then(|item| item.media.r#ref.domain.as_known())
+    }
+
+    /// Compute the active profile's `libmpv` `alang` value for `media_id`.
+    pub(crate) fn preferred_audio_alang(&self, media_id: &str) -> Option<String> {
+        let prefs = self
+            .active_profile()
+            .and_then(|p| p.playback_preferences.as_option())?;
+        let is_anime = self.media_domain_for(media_id) == Some(MediaDomain::Anime);
+        format_mpv_alang(
+            &prefs.preferred_audio_languages,
+            prefs.prefer_original_audio,
+            is_anime,
+        )
     }
 
     pub(super) fn start_video_session(
@@ -68,6 +121,7 @@ impl RootView {
             self.player_state.recovery_error = Some("No playable stream returned.".to_owned());
             return;
         };
+        let alang = self.preferred_audio_alang(&session.canonical_media_id);
         let ext_subs = session.external_subtitle_urls();
         let load_res = self.video_player.borrow_mut().load(VideoSource::Stream {
             server_origin: session.server_origin.clone(),
@@ -76,6 +130,7 @@ impl RootView {
             external_subtitles: ext_subs,
             font_dir,
             continuation,
+            alang,
         });
         if load_res.is_err() {
             self.player_state.recovery_error =
