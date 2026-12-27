@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Bounds, Pixels};
 use suyori_contracts::suyori::api::v1::{PlaybackPreferences, WatchTogetherRoom};
+use suyori_contracts::suyori::common::v1::MediaDomain;
 
 use super::popovers::{PlayerPopover, TracksTab};
 use crate::app::{ActivePlaybackSession, SkipSegmentTrigger};
@@ -51,6 +52,7 @@ pub(crate) enum StageClickAction {
 /// Live Cinema Player HUD & interaction state.
 pub(crate) struct CinemaPlayerState {
     pub session: Option<ActivePlaybackSession>,
+    pub media_domain: Option<(String, MediaDomain)>,
     pub series_title: String,
     pub episode_subtitle: String,
     pub next_episode: Option<NextEpisodeInfo>,
@@ -85,6 +87,7 @@ impl Default for CinemaPlayerState {
         let now = Instant::now();
         Self {
             session: None,
+            media_domain: None,
             series_title: String::new(),
             episode_subtitle: String::new(),
             next_episode: None,

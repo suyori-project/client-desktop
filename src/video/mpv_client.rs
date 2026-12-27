@@ -155,6 +155,11 @@ impl MpvClient {
         )
     }
 
+    /// Queue an asynchronous `libmpv` string property update without blocking the UI thread.
+    pub(crate) fn set_property(&self, name: &str, value: &str) -> Result<()> {
+        self.command(&["set", name, value])
+    }
+
     /// Configure a custom PEM CA bundle for HTTPS stream TLS verification.
     pub(crate) fn trust_ca(&self, path: &Path) -> Result<()> {
         let file = path
@@ -193,6 +198,7 @@ impl MpvClient {
             .ok_or_else(|| DesktopError::Mpv("non-UTF-8 media path".into()))?;
         state.reset_for_load();
         self.command(&["set", "http-header-fields", ""])?;
+        self.command(&["set", "aid", "auto"])?;
         self.command(&["set", "start", "none"])?;
         self.command(&["set", "pause", "no"])?;
         self.command(&["loadfile", path_str, "replace"])
@@ -211,6 +217,7 @@ impl MpvClient {
         state.reset_for_load();
         // Server-mediated `/media/` relay uses signed opaque tickets; never forward upstream headers.
         self.command(&["set", "http-header-fields", ""])?;
+        self.command(&["set", "aid", "auto"])?;
         if let Some(pos) = start_seconds.filter(|p| p.is_finite() && *p > 1.0) {
             self.command(&["set", "start", &format!("{pos:.2}")])?;
         } else {

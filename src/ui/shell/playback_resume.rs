@@ -162,6 +162,11 @@ impl RootView {
                     .unwrap_or_default()
             });
 
+        self.player_state.media_domain = media
+            .r#ref
+            .domain
+            .as_known()
+            .map(|domain| (media_id.clone(), domain));
         self.player_state.series_title = title.clone();
         self.player_state.episode_subtitle = subtitle.clone();
         self.player_state.next_episode =
